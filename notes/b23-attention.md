@@ -185,29 +185,154 @@ padding 的位置不是真实内容，不该参与注意力。
 
 样本 0 的第 3 个位置要掩蔽。
 
-### 4.2 三种情况
+### 4.2 `valid_lens` 是什么
 
-`valid_lens` 有三种形式：
+先说这个参数本身，前面几节一直没定义它。
 
-| `valid_lens` 形状 | 含义 |
-|---|---|
-| `None` | 不掩蔽，直接 softmax |
-| `(batch,)` | 每个样本一个有效长度，该样本的所有查询共用 |
-| `(batch, n)` | 每个查询各一个有效长度 |
+**`valid_lens` 是「每个样本有几个真实位置」**。形状 `(batch,)` 的整型张量，
+第 $i$ 个元素是样本 $i$ 的有效长度。
 
-### 4.3 实现步骤
+接 4.1 的例子：
 
-1. 把 `(batch,)` 的长度扩展到 `(batch * n,)`，每个查询重复一次：
-   `torch.repeat_interleave(valid_len, n)`。
-2. 把 `X` 拍平成 `(batch * n, m)`。
-3. 对每一行，下标大于等于 `valid_len` 的位置填 `-1e6`：
-   `X.masked_fill(mask, -1e6)`，`mask` 是布尔张量。
-4. 过 softmax。
-5. 变回原形状。
+```
+样本 0：真 真 补
+样本 1：真 真 真
+```
 
-拍平是为了让「每个查询」都变成独立的一行，方便逐行掩蔽。
+对应的 `valid_lens` 是 `[2, 3]`：
 
-### 4.4 为什么不用 -inf
+| 样本 | `valid_lens[i]` | 含义 |
+|---|---|---|
+| 0 | 2 | 前 2 个位置是真的，第 3 个是 padding |
+| 1 | 3 | 全部 3 个都是真的 |
+
+**它从哪来**：调用方传进来。通常是 padding 之前的真实长度。
+在机器翻译里，就是每个源语句子有几个词。
+
+**它的作用**：告诉掩蔽函数「从哪里开始是 padding」。
+`valid_lens[i] = k` 意思是第 $k$ 位之后（下标 $\ge k$）全是填充。
+
+这个量的用法如下：
+
+```python
+valid_lens = torch.tensor([2, 3])
+mask = torch.arange(3)[None, :] >= valid_lens[:, None]
+```
+
+`mask` 是：
+
+```
+tensor([[False, False,  True],
+        [False, False, False]])
+```
+
+第 0 行第 3 列是 `True`——样本 0 的第 3 个位置要掩蔽。第 1 行全 `False`。
+
+`mask` 的真假是「这个位置要不要掩」。`True` 表示要盖掉。
+
+### 4.3 为什么 `valid_lens` 有两种形状
+
+除了 `None`，`valid_lens` 还能是 `(batch,)` 或 `(batch, n)`。区别在**有多少个查询**。
+
+**查询**（query）是注意力里主动去"看"的那一方。形状 `(batch, n_q, d)`，
+`n_q` 是查询个数。
+
+| `valid_lens` 形状 | 查询个数 | 典型场景 |
+|---|---|---|
+| `None` | 任意 | 所有位置都有效，不用掩蔽 |
+| `(batch,)` | 每个样本只有 1 个长度，所有查询共用 | 解码器只有 1 步时；或编码器自注意力 |
+| `(batch, n)` | 每个查询各有一个长度 | 解码器有多个查询，每个查询看到的有效长度不同 |
+
+`(batch,)` 为什么要「扩展」成 `(batch * n,)`：因为张量拍平之后每个查询变成独立的一行，
+每行都要有自己的长度。一个样本有 $n$ 个查询，它的长度就要重复 $n$ 次。
+
+### 4.4 三个 torch 函数
+
+实现步骤里用到三个 API，先用具体数字看清它们做什么。
+
+#### `torch.repeat_interleave`
+
+把每个元素重复若干次。
+
+```python
+torch.repeat_interleave(torch.tensor([2, 3]), 2)
+# tensor([2, 2, 3, 3])
+```
+
+第二个参数是「每个重复几次」。`[2, 3]` 每个重复 2 次，得到 `[2, 2, 3, 3]`。
+
+名字的由来：`repeat` 是重复，`interleave` 是「交错」。
+它不是 `[2, 3, 2, 3]`（那是 `repeat`），而是每个元素连着重复。
+
+#### `reshape(-1, m)`
+
+`-1` 表示「这一维自己算」。
+
+```python
+X = torch.arange(24).reshape(2, 3, 4)     # (2, 3, 4)
+X.reshape(-1, 4).shape                     # (6, 4)
+```
+
+总元素 24，另一维是 4，所以 `-1` 那维是 24 / 4 = 6。
+
+用在掩蔽里：`(batch, n, m)` 拍平成 `(batch * n, m)`，每个查询一行。
+
+#### `masked_fill`
+
+按布尔掩码填值。
+
+```python
+t = torch.tensor([[1.0, 2.0, 3.0, 4.0]])
+m = torch.tensor([[False, False, True, True]])
+t.masked_fill(m, -1e6)
+# tensor([[1.0, 2.0, -1000000.0, -1000000.0]])
+```
+
+**语义**：`mask` 里是 `True` 的位置填成第二个参数，`False` 的位置原样保留。
+
+方向别搞反。`True` 是**要盖掉的**，不是要保留的。
+
+#### `torch.softmax(x, dim=-1)`
+
+沿指定维归一化。`dim=-1` 是最后一维。
+
+```python
+s = torch.tensor([[1.0, 1.0, -1e6, -1e6]])
+torch.softmax(s, dim=-1)
+# tensor([[0.5, 0.5, 0.0, 0.0]])
+```
+
+前两个是 1，后两个是 -1e6。`exp(-1e6)` 下溢成 0，所以权重只落在前两位，各占 0.5。
+
+### 4.5 实现步骤
+
+现在能把五步写成具体的代码了。
+
+1. **把 `(batch,)` 的长度扩展成 `(batch * n,)`**。
+   用 `torch.repeat_interleave(valid_lens, n)`。
+   若 `valid_lens` 已经是 `(batch, n)`，先 `reshape(-1)` 拍平。
+
+2. **把 `X` 拍平成 `(batch * n, m)`**。用 `X.reshape(-1, X.shape[-1])`。
+
+3. **构造布尔掩码并填值**。
+   下标大于等于 `valid_lens` 的位置要盖掉：
+
+   ```python
+   mask = torch.arange(m, device=X.device)[None, :] >= valid_lens[:, None]
+   X = X.masked_fill(mask, -1e6)
+   ```
+
+   第一行 `torch.arange(m)` 造出 `[0, 1, ..., m-1]`，加 `[None, :]` 变成
+   `(1, m)`。`valid_lens[:, None]` 变成 `(batch*n, 1)`。两者广播成 `(batch*n, m)` 的布尔张量。
+
+4. **过 softmax**：`torch.softmax(X, dim=-1)`。
+
+5. **变回原形状**：`X.reshape(batch, n, m)`。
+
+**为什么拍平**。`masked_fill` 要求掩码与张量同形状。不拍平的话要构造三维掩码，
+广播规则更容易错。拍平后每个查询是独立的一行，逐行掩蔽，逻辑简单。
+
+### 4.6 为什么不用 `-inf`
 
 `-inf` 参与 `exp` 得到 0，前向没问题。
 
