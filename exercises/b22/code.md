@@ -98,13 +98,34 @@ class Seq2Seq(nn.Module):
     def forward(self, enc_X: torch.Tensor, dec_X: torch.Tensor,
                 enc_state: torch.Tensor | None = None
                 ) -> tuple[torch.Tensor, torch.Tensor]:
-        """返回 (logits, dec_state)。"""
+        """把编码器与解码器串起来。返回 (logits, dec_state)。
+
+        enc_X: (enc_len, batch)，源语言的词索引。
+        dec_X: (dec_len, batch)，目标语言的词索引，**第一位是 <bos>**。
+        enc_state: 可选的编码器初始状态。传 None 时由编码器自己初始化全零状态。
+
+        内部要按顺序做三件事：
+
+        1. 编码器读 enc_X，得到 (enc_outputs, enc_state_new)
+        2. 解码器的 init_state(enc_state_new) 给出解码器的初始状态
+        3. 解码器读 dec_X 与这个初始状态，得到 (logits, dec_state)
+
+        返回：
+
+        logits: (dec_len, batch, vocab_size)。每个位置对词表所有词的打分，
+                过了线性层，**不做 softmax**。交给 cross_entropy 时直接用。
+        dec_state: (num_layers, batch, h)。解码器最后一步的隐藏状态。
+        """
 ```
 
 | 检查 | 期望 |
 |---|---|
 | `logits` 形状 | `(dec_len, batch, vocab_size)` |
-| 与手动串一遍 | 一致 |
+| `dec_state` 形状 | `(num_layers, batch, h)` |
+| 与手写三步的数值 | 完全一致。手动指：先 `encoder(enc_X)`，再 `decoder.init_state(enc_state)`，再 `decoder(dec_X, state)` |
+| `enc_state` 传 None | 能跑通 |
+
+**这一题只验拼接关系，不训练。** 参数是随机的，所以不检查数值本身，只检查形状与「是否等价于手动串一遍」。
 
 ## T4 束搜索
 
@@ -112,25 +133,117 @@ class Seq2Seq(nn.Module):
 def beam_search(step_fn: Callable[..., Any], init_state: Any,
                 beam_size: int, max_len: int,
                 bos_token: int, eos_token: int,
-                alpha: float = 0.75) -> list[tuple[list[int], float]]:
-    """通用束搜索。
+                alpha: float = 0.75) -> tuple[list[int], float]:
+    """通用束搜索。返回 (best_tokens, best_score)。
 
     step_fn(token, state) -> (log_probs, next_state)
-      token 是整数；log_probs 形状 (vocab_size,)，是对数概率
+      token: Python 整数。首轮传 bos_token，之后传上一步选出的词。
+      state: 上一轮的状态。首轮传 init_state。
+      log_probs: 形状 (vocab_size,) 的张量，**已经是对数概率**
+                （调用方内部做过 log_softmax）。
+      next_state: 新状态，结构由 step_fn 自己决定，beam_search 不碰它。
 
-    返回 (best_tokens, best_score)。best_tokens 不含 <eos>。
+    bos_token: 首轮喂给 step_fn 的 token，不出现在返回值里。
+    eos_token: 序列结束标记。
+    alpha: 长度惩罚指数。
+
+    best_tokens: list[int]，不含 bos，也不含 eos。
+    best_score: 长度归一化之后的分数，Python float。
     """
 ```
 
+### 算法步骤
+
+按这五步做，不要自己发明别的顺序。
+
+1. 候选列表一开始只有一项：`(token 列表为空, 累积分数 0.0, 初始状态)`。
+   另开一个空列表放**已结束**的候选。
+
+2. 重复 `max_len` 轮：
+
+   a. 对每个候选：
+      - 上一个词 = 候选 token 列表的最后一个；列表为空时用 `bos_token`
+      - 调 `step_fn(上一个词, 候选状态)`，拿 `log_probs` 与 `next_state`
+      - 对词表里每个词 `w`：
+        - 新 tokens = 原 tokens + `[w]`
+        - 新分数 = 原分数 + `log_probs[w]`
+        - `w == eos_token` 时，把 `(新 tokens 去掉末尾的 eos, 新分数)` 放进已结束列表
+        - 否则放进下一轮的候选
+
+   b. 下一轮的候选按分数从高到低排，只留前 `beam_size` 个。
+
+   c. 没有剩余候选时提前退出。
+
+3. 最后从**已结束列表**里挑归一化分数最高的。已结束列表为空时，从剩余候选里挑。
+
+4. 归一化公式：`score / len(tokens) ** alpha`，`len(tokens)` 是去掉 eos 之后的长度。
+   长度为 0 时直接取 0。
+
+### 算例：束宽 2 避开贪心的坑
+
+词表 4 个词，编号如下。`BOS = 9`，`EOS = 3`。
+
+`step_fn` 返回的概率按"已经生成的词"查表：
+
+| 已生成 | 下一个词的概率 |
+|---|---|
+| 空（首轮） | A 0.5，C 0.4，B 0.1 |
+| A | B 0.4，C 0.3，EOS 0.3 |
+| C | B 0.6，EOS 0.3，C 0.1 |
+| A, B | C 0.4，EOS 0.6 |
+| C, B | EOS 0.6 |
+| A, B, C | EOS 0.6 |
+
+**贪心（束宽 1）**：首轮取 A（0.5），第二步取 B（0.4），第三步取 EOS（0.6）。
+得到 `[A, B]`，对数概率和 `log0.5 + log0.4 + log0.6 ≈ -2.12`。
+
+**束宽 2**：
+
+第 1 轮保留 A（0.5）与 C（0.4）。
+
+第 2 轮扩展：
+
+| 候选 | 新加的词 | 新分数 | 状态 |
+|---|---|---|---|
+| A | B | 0.5 × 0.4 = 0.2 | 未结束 |
+| A | C | 0.5 × 0.3 = 0.15 | 未结束 |
+| A | EOS | 0.5 × 0.3 = 0.15 | 已结束 |
+| C | B | 0.4 × 0.6 = 0.24 | 未结束 |
+| C | EOS | 0.4 × 0.3 = 0.12 | 已结束 |
+| C | C | 0.4 × 0.1 = 0.04 | 未结束 |
+
+按分数保留前 2：`C→B`（0.24）、`A→B`（0.20）。
+
+第 3 轮扩展：
+
+| 候选 | 新加的词 | 新分数 | 状态 |
+|---|---|---|---|
+| C, B | EOS | 0.24 × 0.6 = 0.144 | 已结束 |
+| A, B | EOS | 0.20 × 0.6 = 0.12 | 已结束 |
+| A, B | C | 0.20 × 0.4 = 0.08 | 未结束 |
+
+第 4 轮：`A→B→C` 只能接 EOS，得 0.08 × 0.6 = 0.048，已结束。
+
+**已结束的候选**（用对数概率加，长度惩罚 0.75）：
+
+| tokens | 对数概率和 | 长度 | 归一化 |
+|---|---|---|---|
+| `[A]` | log 0.15 = −1.897 | 1 | −1.897 |
+| `[C]` | log 0.12 = −2.120 | 1 | −2.120 |
+| `[C, B]` | log 0.144 = −1.938 | 2 | −1.938 / 2^0.75 = **−1.152** |
+| `[A, B]` | log 0.12 = −2.120 | 2 | −2.120 / 2^0.75 = −1.261 |
+| `[A, B, C]` | log 0.048 = −3.037 | 3 | −3.037 / 3^0.75 = −1.332 |
+
+**最高的是 `[C, B]`，归一化分数 −1.152。**
+
+束宽 2 输出了 `[C, B]`，贪心输出 `[A, B]`。这就是束搜索的价值：首轮最大的 A 后面接不上好词，C 后面有 0.6 的 B。
+
 | 检查 | 期望 |
 |---|---|
-| 束宽 1 | 等价于贪心 |
-| 束宽 2（讲义第 3 节的例子）| 找到比贪心更好的序列 |
-| 第一步就是 `<eos>` | 返回空序列 |
-| 分数 | 用**对数概率相加**，最后除以 $L^\alpha$ |
-
-**打分的顺序**：先累积对数概率，最后统一除以 `L ** alpha`。
-`alpha=0.75`。
+| 束宽 1 | 等价于贪心，得到 `[A, B]` |
+| 束宽 2（上面这张表）| 得到 `[C, B]` |
+| 第一步就是 EOS | 返回空序列 `[]` |
+| 分数 | 对数概率相加，最后除以 `len ** 0.75` |
 
 ## T5 改错
 
