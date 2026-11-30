@@ -211,6 +211,32 @@ def main() -> int:
             "若得 [A, A, A]，说明把跑满 max_len 的活跃候选也拿来比较了"
         )
 
+    @case("T4 返回值是归一化分数，不是累积对数概率")
+    def _t4_norm():
+        A, B, C, EOS, BOS = 0, 1, 2, 3, 9
+        probs = {
+            (BOS,): {A: 0.4, C: 0.6},
+            (BOS, C): {B: 1.0},
+            (BOS, C, B): {EOS: 1.0},
+        }
+        def step_fn(token, state):
+            hist = state + (token,)
+            dist = probs.get(hist, {EOS: 1.0})
+            lp = torch.full((4,), -1e9)
+            for k, v in dist.items():
+                lp[k] = math.log(v)
+            return lp, hist
+        toks, score = mod.beam_search(step_fn, (), 1, 5, BOS, EOS)
+        assert toks == [C, B], f"应当解出 [C, B]，得到 {toks}"
+        # 累积对数概率 = log(0.6) + log(1.0) + log(1.0)
+        cum = math.log(0.6)
+        expected = cum / (2 ** 0.75)
+        assert abs(score - expected) < 1e-4, (
+            f"返回的应当是长度归一化后的分数 {expected:.4f}，得到 {score:.4f}。"
+            f"未归一化的累积对数概率是 {cum:.4f}。"
+            "长度 2 时两者差 2^0.75 倍，很容易混"
+        )
+
     @case("T4 束搜索：beam=1 等于贪心")
     def _t4a():
         A, B, C, EOS, BOS = 0, 1, 2, 3, 9
