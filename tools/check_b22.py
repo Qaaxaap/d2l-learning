@@ -166,6 +166,51 @@ def main() -> int:
             "说明 forward 没有把传入的 state 当 h_0 用，推理时状态传不下去"
         )
 
+    @case("T4 约定 3：eos 的分数要累加")
+    def _t4_eos():
+        # eos 概率 0.1 时，"A" 与 "A,C" 两条完成序列竞争：
+        #   累加 eos：[A]=0.09、[A,C]=0.81×... 见下
+        #   不累加  ：[A]=0.9，会错误地赢
+        def make(eos_p):
+            table = {
+                (9,): {0: 0.9, 1: 0.1},
+                (9, 0): {3: eos_p, 2: 1 - eos_p},
+            }
+            def step_fn(token, state):
+                hist = state + (token,)
+                dist = table.get(hist, {3: 1.0})
+                lp = torch.full((4,), -1e9)
+                for k, v in dist.items():
+                    lp[k] = math.log(v)
+                return lp, hist
+            return step_fn
+        toks, _ = mod.beam_search(make(0.1), (), 1, 3, 9, 3)
+        assert toks == [0, 2], (
+            f"eos 概率 0.1 时应当选 [A, C]（累加 eos 后分数更高），得到 {toks}。"
+            "若选成 [A]，说明 eos 的对数概率没累加进总分"
+        )
+
+    @case("T4 约定 5：完成列表非空时优先用它")
+    def _t4_pool():
+        # 活跃候选 [A,A,A] 的分数最高（0.988），但按约定 5 不能用它
+        table = {
+            (9,): {3: 0.001, 0: 0.999},
+            (9, 0): {0: 0.999, 3: 0.001},
+            (9, 0, 0): {0: 0.99, 3: 0.01},
+        }
+        def step_fn(token, state):
+            hist = state + (token,)
+            dist = table.get(hist, {3: 1.0})
+            lp = torch.full((4,), -1e9)
+            for k, v in dist.items():
+                lp[k] = math.log(v)
+            return lp, hist
+        toks, score = mod.beam_search(step_fn, (), 1, 3, 9, 3)
+        assert toks == [0, 0], (
+            f"完成列表非空时只能从它里面挑，应得 [A, A]，得到 {toks}。"
+            "若得 [A, A, A]，说明把跑满 max_len 的活跃候选也拿来比较了"
+        )
+
     @case("T4 束搜索：beam=1 等于贪心")
     def _t4a():
         A, B, C, EOS, BOS = 0, 1, 2, 3, 9
