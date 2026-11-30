@@ -34,28 +34,46 @@ import torch.nn as nn
 class Encoder(nn.Module):
     def __init__(self, vocab_size: int, embed_size: int, num_hiddens: int,
                  num_layers: int = 1) -> None:
-        """Embedding + nn.GRU。
+        """建两个层。
 
-        嵌入层见讲义第 2 节：nn.Embedding(vocab_size, embed_size)，
-        权重形状 (vocab_size, embed_size)，输入索引几维输出就多一维。
+        1. self.embedding = nn.Embedding(vocab_size, embed_size)
+           权重形状 (vocab_size, embed_size)。输入是整数索引，
+           输出在最后一维多出 embed_size。
+
+        2. self.rnn = nn.GRU(embed_size, num_hiddens, num_layers)
+           三个参数依次是输入维、隐藏维、层数。
+           不加 batch_first，所以批量在第二维。
         """
 
     def forward(self, X: torch.Tensor, state: torch.Tensor | None = None
                 ) -> tuple[torch.Tensor, torch.Tensor]:
-        """X 形状 (seq_len, batch)。返回 (outputs, state)。
+        """X 是 (seq_len, batch) 的整数张量。返回 (outputs, state)。
 
-        outputs: (seq_len, batch, num_hiddens)
-        state:   (num_layers, batch, num_hiddens)
+        两步：
+
+        1. X 过嵌入层，得到 (seq_len, batch, embed_size)。
+        2. 过 GRU。
+
+        state 是 GRU 的初始隐藏状态 h_0：
+
+        - 传 None 时 GRU 自己初始化全零状态
+        - 传张量时形状必须是 (num_layers, batch, num_hiddens)
+
+        GRU 返回 (out, h_n)，两个都要返回出去：
+
+        outputs = out，形状 (seq_len, batch, num_hiddens)，
+                  是每个时间步的最后一层输出。
+        state   = h_n，形状 (num_layers, batch, num_hiddens)，
+                  是每一层最后一步的隐藏状态。
         """
 ```
-
-**注意 torch 的 RNN 默认 seq_len 在前**，不加 `batch_first=True`。
 
 | 检查 | 期望 |
 |---|---|
 | `outputs` 形状 | `(seq_len, batch, h)` |
 | `state` 形状 | `(num_layers, batch, h)` |
-| 单层时 `state[-1]` | 等于 `outputs[-1]` |
+| 单层时 `state[0]` 与 `outputs[-1]` | 数值相同 |
+| 传一个非零 `state` | 输出与传 None 时不同（证明 state 真的被用上）|
 
 ## T2 解码器
 
@@ -63,31 +81,60 @@ class Encoder(nn.Module):
 class Decoder(nn.Module):
     def __init__(self, vocab_size: int, embed_size: int, num_hiddens: int,
                  num_layers: int = 1) -> None:
-        """Embedding + nn.GRU + Linear(num_hiddens, vocab_size)。
+        """建三个层。
 
-        嵌入层用法同 T1，见讲义第 2 节。
+        1. self.embedding = nn.Embedding(vocab_size, embed_size)
+        2. self.rnn = nn.GRU(embed_size, num_hiddens, num_layers)
+        3. self.dense = nn.Linear(num_hiddens, vocab_size)
+
+        前两个与 T1 的参数完全相同。第三个把隐藏状态映射成词表大小的打分。
         """
 
     def init_state(self, enc_state: torch.Tensor) -> torch.Tensor:
         """把编码器的最终状态拿来做解码器的初始状态。
 
         输入形状 (num_layers, batch, h)，返回同形状。
+
         **返回值要 detach 过**：requires_grad 为 False，数值与输入相同。
+        不 detach 的话，编码器的整张计算图会连进解码器，反向传播时显存翻倍。
         """
 
     def forward(self, X: torch.Tensor, state: torch.Tensor
                 ) -> tuple[torch.Tensor, torch.Tensor]:
-        """X 形状 (seq_len, batch)。返回 (logits, state)。
+        """X 是 (seq_len, batch) 的整数张量，**第一位是 <bos>**。
 
-        logits: (seq_len, batch, vocab_size)
+        state 是解码器的初始隐藏状态，形状 (num_layers, batch, h)。
+        没有默认值，每次调用都必须传。
+
+        返回 (logits, state)。分三步：
+
+        1. X 过嵌入层，得到 (seq_len, batch, embed_size)。
+        2. 过 GRU，把 state 当 h_0：
+
+           out 是 (seq_len, batch, num_hiddens)
+           h_n 是 (num_layers, batch, num_hiddens)
+
+        3. out 过 self.dense。
+
+           nn.Linear 作用在最后一维上。输入 (seq_len, batch, num_hiddens)，
+           输出 (seq_len, batch, vocab_size)。前面两维原样保留，
+           **不需要展平**。
+
+        logits 是未归一化的打分，**不做 softmax**。
+        把前两维展平后可以直接喂给 cross_entropy。
         """
 ```
 
 | 检查 | 期望 |
 |---|---|
 | `logits` 形状 | `(seq_len, batch, vocab_size)` |
+| `state` 形状 | `(num_layers, batch, h)` |
 | `init_state` 返回的张量 | **`requires_grad` 为 False（detach 过）** |
-| `init_state` 的数值 | 与输入相同（detach 只切梯度） |
+| `init_state` 的数值 | 与输入相同（detach 只切梯度）|
+| `logits` 没做 softmax | 沿最后一维求和**不等于** 1（每个位置都检查）|
+
+**为什么检查「不等于 1」**：加了 softmax 之后每一行分布严格求和为 1。
+`cross_entropy` 内部会再做一次 log_softmax，重复做会让梯度不对。
 
 ## T3 seq2seq
 

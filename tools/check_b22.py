@@ -67,6 +67,13 @@ def main() -> int:
         assert torch.allclose(state[-1], outputs[-1], atol=1e-6), (
             "单层时 state 的最后一项应当等于 outputs 的最后一步"
         )
+        # 传进去的 state 必须真的被用上
+        other = torch.randn(1, n, h)
+        outputs2, _ = enc(X, other)
+        assert not torch.allclose(outputs, outputs2, atol=1e-5), (
+            "传入一个非零 state 后输出没有变化。"
+            "说明 forward 忽略了 state 参数，应当把它当 h_0 传给 GRU"
+        )
 
     @case("T2 解码器")
     def _t2a():
@@ -81,6 +88,12 @@ def main() -> int:
         )
         assert tuple(state.shape) == (1, n, h), (
             f"state 形状应为 (1,{n},{h})，得到 {tuple(state.shape)}"
+        )
+        # logits 不能做过 softmax
+        sums = logits.sum(dim=-1)
+        assert (sums - 1.0).abs().min() > 1e-3, (
+            "logits 沿最后一维求和出现了 1，说明内部做了 softmax。"
+            "这里要返回未归一化的打分，交给 cross_entropy 自己处理"
         )
 
     @case("T2 init_state 要 detach")
