@@ -132,6 +132,40 @@ def main() -> int:
             "Seq2Seq 的输出应当等于「编码器 → init_state → 解码器」手动串起来的结果"
         )
 
+    @case("T3 推理路径：逐步解码能跑通")
+    def _t3b():
+        torch.manual_seed(0)
+        Vx, Vy, e, h, n = 10, 12, 8, 16, 3
+        enc = mod.Encoder(Vx, e, h)
+        dec = mod.Decoder(Vy, e, h)
+        enc_X = torch.randint(0, Vx, (5, n))
+        with torch.no_grad():
+            _, enc_state = enc(enc_X)
+            state = dec.init_state(enc_state)
+            # 每次只喂 1 个时间步，模拟推理
+            token = 1
+            for _ in range(4):
+                x = torch.tensor([[token]] * n).t()      # (1, n)
+                logits, state = dec(x, state)
+                assert tuple(logits.shape) == (1, n, Vy), (
+                    f"逐步解码时 logits 应为 (1,{n},{Vy})，得到 {tuple(logits.shape)}"
+                )
+                token = int(logits[-1, 0].argmax())
+        # 推理时状态要能一轮轮传下去
+        assert tuple(state.shape) == (1, n, h), (
+            f"逐步解码后 state 应为 (1,{n},{h})，得到 {tuple(state.shape)}"
+        )
+        # 同一个词喂两次，第二次必须因为 state 不同而给出不同结果
+        with torch.no_grad():
+            s0 = dec.init_state(torch.zeros(1, n, h))
+            x_same = torch.tensor([[5]] * n).t()
+            l1, s1 = dec(x_same, s0)
+            l2, _ = dec(x_same, s1)
+        assert not torch.allclose(l1, l2, atol=1e-6), (
+            "同一个词喂两次得到了完全相同的输出。"
+            "说明 forward 没有把传入的 state 当 h_0 用，推理时状态传不下去"
+        )
+
     @case("T4 束搜索：beam=1 等于贪心")
     def _t4a():
         A, B, C, EOS, BOS = 0, 1, 2, 3, 9

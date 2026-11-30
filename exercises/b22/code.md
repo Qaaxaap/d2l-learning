@@ -136,7 +136,7 @@ class Decoder(nn.Module):
 **为什么检查「不等于 1」**：加了 softmax 之后每一行分布严格求和为 1。
 `cross_entropy` 内部会再做一次 log_softmax，重复做会让梯度不对。
 
-## T3 seq2seq
+## T3 seq2seq（训练前向）
 
 ```python
 class Seq2Seq(nn.Module):
@@ -145,13 +145,14 @@ class Seq2Seq(nn.Module):
     def forward(self, enc_X: torch.Tensor, dec_X: torch.Tensor,
                 enc_state: torch.Tensor | None = None
                 ) -> tuple[torch.Tensor, torch.Tensor]:
-        """把编码器与解码器串起来。返回 (logits, dec_state)。
+        """**这个方法只用于训练。** 返回 (logits, dec_state)。
 
         enc_X: (enc_len, batch)，源语言的词索引。
-        dec_X: (dec_len, batch)，目标语言的词索引，**第一位是 <bos>**。
-        enc_state: 可选的编码器初始状态。传 None 时由编码器自己初始化全零状态。
+        dec_X: (dec_len, batch)，目标语言的词索引，第一位是 <bos>。
+               训练时这个序列已知，就是标签右移一位。
+        enc_state: 可选的编码器初始状态。传 None 时由编码器自己初始化。
 
-        内部要按顺序做三件事：
+        内部按顺序做三件事：
 
         1. 编码器读 enc_X，得到 (enc_outputs, enc_state_new)
         2. 解码器的 init_state(enc_state_new) 给出解码器的初始状态
@@ -159,9 +160,9 @@ class Seq2Seq(nn.Module):
 
         返回：
 
-        logits: (dec_len, batch, vocab_size)。每个位置对词表所有词的打分，
-                过了线性层，**不做 softmax**。交给 cross_entropy 时直接用。
-        dec_state: (num_layers, batch, h)。解码器最后一步的隐藏状态。
+        logits: (dec_len, batch, vocab_size)。喂给 cross_entropy 算损失。
+        dec_state: (num_layers, batch, h)。最后一步的状态。
+                   训练本身用不到，留着给需要接着解码的调用方。
         """
 ```
 
@@ -172,7 +173,46 @@ class Seq2Seq(nn.Module):
 | 与手写三步的数值 | 完全一致。手动指：先 `encoder(enc_X)`，再 `decoder.init_state(enc_state)`，再 `decoder(dec_X, state)` |
 | `enc_state` 传 None | 能跑通 |
 
-**这一题只验拼接关系，不训练。** 参数是随机的，所以不检查数值本身，只检查形状与「是否等价于手动串一遍」。
+### 推理不能调 forward
+
+`forward` 要求传 `dec_X`。训练时目标序列已知，推理时不存在——目标语言正是要生成的东西。
+
+所以推理必须拆开写，不能走 `Seq2Seq.forward`。两种做法。
+
+**做法一：贪心循环**
+
+1. 编码器读源语言：`enc_out, enc_state = encoder(enc_X)`
+2. 解码器初始状态：`state = decoder.init_state(enc_state)`
+3. 第一个词取 `<bos>`
+4. 循环最多 `max_len` 次：
+   - 把当前词变成形状 `(1, 1)` 的张量（1 个时间步、1 个样本）
+   - `logits, state = decoder(那个张量, state)`
+   - `next_token = logits[-1, 0].argmax().item()`
+   - `next_token` 是 `<eos>` 就停
+   - 否则收进结果，进入下一轮
+
+**做法二：把第 4 步换成 T4 的 beam_search**
+
+`step_fn` 里做同样的事：
+
+```python
+def step_fn(token, state):
+    x = torch.tensor([[token]])
+    logits, new_state = decoder(x, state)
+    return F.log_softmax(logits[-1, 0], dim=-1), new_state
+```
+
+**每次只喂 1 个时间步的原因**：第 `t+1` 步的输入是第 `t` 步的输出。
+这个依赖关系决定了不能一次喂整段。
+
+**四个组件各管一段**：
+
+| 组件 | 管什么 | 什么时候用 |
+|---|---|---|
+| `Encoder` | 源语言读成背景变量 | 训练与推理都用 |
+| `Decoder` | 目标语言解码 | 训练喂整段，推理喂一步 |
+| `Seq2Seq.forward` | 把两者串起来 | **只在训练时用** |
+| `beam_search` | 搜索最优输出 | **只在推理时用** |
 
 ## T4 束搜索
 
