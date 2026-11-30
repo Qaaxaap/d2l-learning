@@ -261,6 +261,26 @@ PROGRESS.md                  更新进度、错题
 B06 的 5.1.1 节讲了 `nn.Parameter` "不包起来优化器就看不到"，但没说它是什么、
 怎么访问，学习者在 B08 的 T3 里问"这 `nn.Parameter` 是啥"。
 
+**torch 的模块要讲第五项：接口设计。** 四项之外还差一层——torch 把一个数学概念
+包装成了什么样。具体指四件事：
+
+1. **一次调用处理多少数据**。`nn.GRU` 一次吃整段序列、吐整段输出，与 B19 手写版
+   调一次走一步完全不同。
+2. **维度怎么排**。`(seq_len, batch, input_size)` 是 time-major，`batch_first=True`
+   改的是这个顺序。
+3. **返回值的分工**。`out` 是每个时间步的最后一层输出，`h_n` 是每层最后一步，
+   单层时 `out[-1] == h_n[0]`，多层时不等。
+4. **默认参数的陷阱**。`batch_first` 默认 `False`，`nn.Linear` 作用在最后一维不需要展平。
+
+2026-11-30 学习者问"GRU 调用一次是不是只吐出一位，Seq2Seq 翻译要多次 forward 吗"。
+查下来 B22 的 3.1 只写了 $\boldsymbol{h}_t = f(\boldsymbol{x}_t, \boldsymbol{h}_{t-1})$ 与
+`out`/`h_n` 的形状，一个字没提 torch 的接口是整段输入。已补五段：
+一次吃整段的实测形状、内部仍逐步循环（逐步 5 次拼起来与一次调用相同）、
+三个维度顺序与 `batch_first`、`h_0` 的形状、训练整段与生成逐步的分工。
+
+**判断方法**：读完这一节，读者能不能回答"这个模块调一次处理多少数据"？
+答不上来就是没讲。
+
 **导入路径是 API 的一部分。** 讲义里第一次用到某个库时，要写明它从哪个模块来
 （`from torch.utils.data import DataLoader`），以及习惯上的别名（`import torch.nn as nn`）。
 学习者没写过 Python，不知道 `TensorDataset` 藏在 `torch.utils.data` 底下——
