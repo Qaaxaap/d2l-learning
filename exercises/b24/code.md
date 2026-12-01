@@ -15,11 +15,7 @@ import torch.nn as nn
 
 `valid_lens` 可能为空，签名里写成 `torch.Tensor | None`。
 
-## 先看一段：这一章做什么
-
-把 B23 的注意力变成能搭深网络的组件：多头、位置编码、残差加层规范化、编码器块。
-
-这一章**不训练**。验证的是形状变换的正确性、多头是否真的分了头、位置编码的数值。
+**这一章不训练。** 断言验的是形状变换、多头是否真的分了头、位置编码的数值。
 
 ---
 
@@ -63,6 +59,25 @@ class MultiHeadAttention(nn.Module):
         """
 ```
 
+**`__init__` 建什么**
+
+| 属性 | 怎么建 | 输入 → 输出 |
+|---|---|---|
+| `self.W_q` | `nn.Linear(query_size, num_hiddens, bias=bias)` | `(..., q)` → `(..., h)` |
+| `self.W_k` | `nn.Linear(key_size, num_hiddens, bias=bias)` | `(..., k)` → `(..., h)` |
+| `self.W_v` | `nn.Linear(value_size, num_hiddens, bias=bias)` | `(..., v)` → `(..., h)` |
+| `self.W_o` | `nn.Linear(num_hiddens, num_hiddens, bias=bias)` | `(..., h)` → `(..., h)` |
+
+**`forward` 的形状**：
+
+| 步 | 操作 | 形状 |
+|---|---|---|
+| 1 | 三个投影 | `(batch, n, q)` / `(batch, n, k)` / `(batch, n, v)` → 都是 `(batch, n, h)` |
+| 2 | `transpose_qkv` 分头 | `(batch * heads, n, h / heads)` |
+| 3 | 注意力 | 同形状 |
+| 4 | `transpose_output` 拼回来 | `(batch, n, h)` |
+| 5 | `W_o` | `(batch, n, h)` |
+
 **内部怎么算注意力**：用 torch 自带的
 
 ```python
@@ -70,6 +85,14 @@ F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=...)
 ```
 
 它的用法见讲义 1.4 节。`mask` 用 bool，`True` 表示允许。
+
+**`attn_mask` 从 `valid_lens` 构造**。约束三条：
+
+1. `valid_lens` 形状 `(batch,)`，值是每个样本的键值有效长度。
+2. 传进注意力时批量维是 `batch * num_heads`，所以掩码要能广播到这一维。
+3. 第 `i` 个样本的后 `n_k - valid_lens[i]` 个键是 `False`，其余是 `True`。
+
+构造方式自己定，断言只看行为。
 
 | 检查 | 期望 |
 |---|---|
@@ -140,6 +163,32 @@ class EncoderBlock(nn.Module):
 **`AddNorm` 的顺序**：`LayerNorm(dropout(Y) + X)`。dropout 作用于**子层输出**，
 不是作用于加上残差之后。
 
+**`AddNorm` 内部**
+
+| 项 | 值 |
+|---|---|
+| 层 | `nn.LayerNorm(normalized_shape)` + `nn.Dropout(dropout)` |
+| `forward(X, Y)` | `LayerNorm(dropout(Y) + X)` |
+
+**`PositionWiseFFN` 内部**
+
+| 层 | 形状 |
+|---|---|
+| 第一层 Linear | `(..., ffn_num_input)` → `(..., ffn_num_hiddens)` |
+| ReLU | 同形状 |
+| 第二层 Linear | `(..., ffn_num_hiddens)` → `(..., ffn_num_outputs)` |
+
+**`EncoderBlock` 的四个动作**
+
+| 步 | 操作 | 形状 |
+|---|---|---|
+| 1 | 自注意力：`X` 同时当 q、k、v | `(batch, n, h)` → `(batch, n, h)` |
+| 2 | `AddNorm(X, 第 1 步)` | 同形状 |
+| 3 | FFN | `(batch, n, h)` → `(batch, n, h)` |
+| 4 | `AddNorm(第 2 步, 第 3 步)` | 同形状 |
+
+**检查**
+
 | 检查 | 期望 |
 |---|---|
 | `AddNorm` 输出 | `LayerNorm(dropout(Y) + X)` |
@@ -191,5 +240,5 @@ class AddNorm(nn.Module):
 三段提示：
 
 1. 第一处会把每个位置的前几段通道当成一个头。
-2. 第二处会让位置编码被训练。
+2. 第二处会让位置编码参与训练。
 3. 第三处会把残差路径也随机丢掉。
