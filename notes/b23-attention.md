@@ -68,19 +68,50 @@ $$\boldsymbol{c} = \boldsymbol{h}_T$$
 
 ### 2.1 三个概念
 
-注意力用三个概念描述：
+先给定义，再用一句话类比。
 
-| 概念 | 含义 | 在 seq2seq 里 |
+| 概念 | 是什么 | 形状 |
 |---|---|---|
-| **查询**（query）| 我现在想要什么 | 解码器当前步的隐藏状态 $\boldsymbol{s}_{t'-1}$ |
-| **键**（key）| 每个位置的「标识」，用来与查询比对 | 编码器各步的隐藏状态 $\boldsymbol{h}_t$ |
-| **值**（value）| 实际被加权平均的内容 | 同样 $\boldsymbol{h}_t$ |
+| **查询**（query）| 我现在想要什么 | 一个向量 `(d,)`；`n_q` 个组成 `(n_q, d)` |
+| **键**（key）| 每个位置的「标识」 | 一个向量 `(d,)`；`n_k` 个组成 `(n_k, d)` |
+| **值**（value）| 实际被加权平均的内容 | 一个向量 `(v,)`；`n_k` 个组成 `(n_k, v)` |
 
-**用一个具体例子**。翻译「我爱学习」时，解码器生成 "learning" 这一步：
+#### 查询是什么
 
-- 查询是解码器在生成 "I love" 之后的状态，它想要「一个表示动作或状态的名词」。
-- 键是四个源词各自的隐藏状态。
-- 值也是四个源词的隐藏状态。
+**查询是一个向量**，不是词，也不是一个集合。它由 `d` 个浮点数组成，
+代表「我此刻想找什么」。
+
+`n_q` 个查询排成一个矩阵，形状 `(n_q, d)`。在 seq2seq 里通常只有 1 个查询。
+
+#### 用数据库打比方
+
+数据库有两列：key 与 value。你拿一个 query 去查，系统找出与 query 最匹配的 key，
+取回对应的 value。
+
+注意力做同一件事，两处不同：
+
+- **「匹配」不是精确相等**，是算相似度（内积或加性打分）。
+- **取回的不是一个 value**，是按相似度对所有 value 做加权平均。
+
+#### 为什么叫「查询」
+
+它是**主动发起匹配**的一方。键是被查的，值是被取回的。
+
+这个命名来自信息检索。一张表里若干条记录，每条有 key 与 value。
+用户提交一个 query，系统返回最相关的那些 value 的加权结果。
+
+#### 在 seq2seq 里具体是什么
+
+翻译「我爱学习」时，解码器生成 "learning" 这一步：
+
+| 概念 | 具体是什么 | 形状 |
+|---|---|---|
+| 查询 | 解码器上一步的隐藏状态 $\boldsymbol{s}_{t'-1}$ | `(batch, h)` |
+| 键 | 编码器每个时间步的输出 $\boldsymbol{h}_t$ | `(batch, T, h)` |
+| 值 | 同样 $\boldsymbol{h}_t$ | `(batch, T, h)` |
+
+**查询只有 1 个**（解码器一次生成一个词），所以 `n_q = 1`。
+键与值各有 `T` 个（源语言有 `T` 个词），所以 `n_k = T`。
 
 打分的结果大概是「学习」这个位置的分数最高。加权平均后，
 背景变量主要包含「学习」的信息。解码器据此生成 "learning"。
@@ -469,6 +500,28 @@ $$a(\boldsymbol{q}, \boldsymbol{k}) = \boldsymbol{w}_v^\top
 代码里用 `q.unsqueeze(2) + k.unsqueeze(1)`。`unsqueeze(dim)` 在指定位置插入一维。
 
 三个投影都用 `nn.Linear(in, out, bias=False)`，再过 `torch.tanh(x)`。
+
+#### 为什么不加偏置
+
+写全一点，加性注意力的分数是：
+
+$$a(\boldsymbol{q}, \boldsymbol{k}) = \boldsymbol{w}_v^\top
+\tanh(\boldsymbol{W}_q\boldsymbol{q} + \boldsymbol{W}_k\boldsymbol{k})$$
+
+如果两个投影都加偏置：
+
+$$\boldsymbol{w}_v^\top
+\tanh(\boldsymbol{W}_q\boldsymbol{q} + \boldsymbol{b}_q
++ \boldsymbol{W}_k\boldsymbol{k} + \boldsymbol{b}_k)$$
+
+两个偏置加起来是一个常数向量 $\boldsymbol{b}_q + \boldsymbol{b}_k$。
+但 `tanh` 是非线性的，这个常数**不能**像线性层那样被后面的 $\boldsymbol{w}_v$ 吸收掉。
+
+**所以加 bias 不是错的，只是多两个可训练参数**。书上的 `AdditiveAttention`
+用 `use_bias=False`，理由是省参数。注意力的表达能力主要来自 `tanh` 与两个投影，
+偏置的贡献很小。
+
+**结论**：跟着题面写 `bias=False`。想加也行，断言照样过，只是参数多两个。
 
 **一个手算的例子**。隐藏维 $h = 2$，一个查询对一个键，投影之后：
 
