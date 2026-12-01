@@ -368,6 +368,12 @@ torch.softmax(s, dim=-1)
 
 ## 5 加性注意力
 
+两种打分函数放在一起看：
+
+![两种注意力打分函数的对照：左边加性注意力用两个投影把 q 与 k 映射到同一隐藏维 h，逐元素相加后过 tanh，再用一个向量压成标量分数；右边缩放点积直接取内积再除以 sqrt(d)，没有额外参数](figs/b23-additive-vs-dot.png)
+
+左半边的每一步都可能要调参数，右半边一步参数都没有。下面分别展开。
+
 ### 5.1 公式
 
 $$a(\boldsymbol{q}, \boldsymbol{k}) = \boldsymbol{w}_v^\top
@@ -412,6 +418,21 @@ $$a(\boldsymbol{q}, \boldsymbol{k}) = \boldsymbol{w}_v^\top
 
 三个投影都用 `nn.Linear(in, out, bias=False)`，再过 `torch.tanh(x)`。
 
+**一个手算的例子**。隐藏维 $h = 2$，一个查询对一个键，投影之后：
+
+```
+q_proj = [0.5, -0.2]
+k_proj = [0.3,  0.4]
+```
+
+两步：
+
+1. 相加得 `[0.8, 0.2]`，过 tanh 得 `[0.664, 0.197]`。
+2. 与 $\boldsymbol{w}_v^\top = [1.0, -0.5]$ 做内积：`0.664 × 1.0 + 0.197 × (-0.5) = 0.565`。
+
+这 `0.565` 就是那个查询对那个键的分数。多个查询与多个键时，每个组合都算一遍，
+拼成 `(n_q, n_k)` 的矩阵。
+
 ## 6 缩放点积注意力
 
 ### 6.1 公式
@@ -438,23 +459,40 @@ $$\text{Var}\left(\sum_{i=1}^{d} q_i k_i\right) = \sum_{i=1}^{d} \text{Var}(q_i 
 
 ### 6.3 矢量化形式
 
-$n$ 个查询、$m$ 个键值对：
+批量 $b$、$n$ 个查询、$m$ 个键值对：
 
 $$\text{softmax}\left(\frac{\boldsymbol{Q}\boldsymbol{K}^\top}{\sqrt{d}}\right)\boldsymbol{V}$$
 
-代码里写 `torch.bmm(Q, K.transpose(1, 2))`，`bmm` 是批量矩阵乘。
+**批量维在最前面**。`torch.bmm` 要求三维输入：
 
-形状：
+```python
+scores = torch.bmm(Q, K.transpose(1, 2)) / math.sqrt(d)
+weights = torch.softmax(scores, dim=-1)
+out = torch.bmm(weights, V)
+```
 
-- $\boldsymbol{Q}$：`(n, d)`
-- $\boldsymbol{K}$：`(m, d)`
-- $\boldsymbol{K}^\top$：`(d, m)`
-- $\boldsymbol{Q}\boldsymbol{K}^\top$：`(n, m)`，每个查询与每个键的分数
-- softmax 在**最后一维**（键那一维）
-- $\boldsymbol{V}$：`(m, v)`
-- 结果：`(n, v)`
+`K.transpose(1, 2)` 交换第 1、2 维，把 `(b, m, d)` 变成 `(b, d, m)`。
 
-**softmax 的维度不能搞错**。要在键那一维归一化，表示「这个查询对所有键的权重和为 1」。
+形状逐步：
+
+| 量 | 形状 |
+|---|---|
+| `Q` | `(b, n, d)` |
+| `K` | `(b, m, d)` |
+| `K.transpose(1, 2)` | `(b, d, m)` |
+| `Q K^T` | `(b, n, m)` |
+| softmax 之后 | `(b, n, m)` |
+| `V` | `(b, m, v)` |
+| 输出 | `(b, n, v)` |
+
+**`bmm` 与 `matmul` 的区别**：`bmm` 只吃三维，前两维不广播；`matmul` 支持广播。
+这里批量维相同，用哪个都行。`bmm` 更明确。
+
+**softmax 的维度不能搞错**。要在键那一维（最后一维）归一化，表示
+「这个查询对所有键的权重和为 1」。写成 `dim=1` 就变成按查询归一化，语义完全不同。
+
+**与第 5 节的对照**：加性注意力要先算 `(b, n_q, n_k, h)` 的四维中间张量，
+点积注意力只有 `(b, n, m)` 三维。参数也从三个降到一个都不需要。
 
 ## 7 Bahdanau 注意力
 
@@ -467,6 +505,23 @@ $$\boldsymbol{c}_{t'} = \sum_{t=1}^{T} \alpha_{t't}\boldsymbol{h}_t$$
 $$\alpha_{t't} = \text{softmax}_t\left(a(\boldsymbol{s}_{t'-1}, \boldsymbol{h}_t)\right)$$
 
 **关键**：$t'$ 变了，$\boldsymbol{c}$ 就变。这是与 B22 的差别。
+
+**形状**。解码器在第 $t'$ 步做一次注意力：
+
+| 量 | 形状 | 说明 |
+|---|---|---|
+| 编码器输出 $\boldsymbol{H}$ | `(batch, T, h)` | 所有时间步，要保留下来 |
+| 解码器上一步状态 $\boldsymbol{s}_{t'-1}$ | `(batch, h)` | 一个查询 |
+| 当成查询用 | `(batch, 1, h)` | 加一维，只有 1 个查询 |
+| 分数 | `(batch, 1, T)` | 这个查询对 $T$ 个位置的分数 |
+| 权重 | `(batch, 1, T)` | 沿 $T$ 归一化 |
+| 背景变量 $\boldsymbol{c}_{t'}$ | `(batch, 1, h)` | 加权求和之后 |
+
+**查询数为什么是 1**：解码器一次只生成一个词。把 `(batch, h)` 加一维变成
+`(batch, 1, h)` 就能直接套第 6 节的批量形式。
+
+**$\boldsymbol{c}_{t'}$ 的 `(batch, 1, h)` 怎么用**：`squeeze(1)` 去掉中间那维，
+与 $\boldsymbol{s}_{t'-1}$ 拼起来喂给 GRU。
 
 ### 7.2 解码器的 GRU 也要改
 
