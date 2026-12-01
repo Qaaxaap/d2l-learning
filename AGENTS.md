@@ -324,7 +324,17 @@ PDF 版把这几类直接画出来，B22 的 markdown 526 行对应 PDF 11 页�
 
 - 图片放 `notes/figs/`，命名 `<单元>-<内容>.png`
 - 生成脚本放 `tools/figs/`，脚本自包含、可重跑。改图就改脚本再跑一次，不要手改图片
-- 图里的文字用英文与数学符号，避开中文字体缺失的问题
+- **图里用中文**。2026-12-01 学习者说"你完全可以用中文画图啊"，又说"不要用日语字体画"。
+  开发机有 `WenQuanYi Zen Hei` 与 `Noto Sans CJK JP`。**只用前一个**，
+  `JP` 是日语字形，"关""画"这类字的写法与中文不同。
+  脚本开头固定两行：
+
+  ```python
+  plt.rcParams["font.sans-serif"] = ["WenQuanYi Zen Hei", "DejaVu Sans"]
+  plt.rcParams["axes.unicode_minus"] = False
+  ```
+
+  第二条不能省，否则负号显示成方块。数学符号（`$QK^\top$`）交给 mathtext，不受中文字体影响。
 - 讲义里用相对路径引用：`![说明](figs/xxx.png)`。方括号里那句是给读不了图的人看的，
   要写清楚图在表达什么，不要写"示意图"
 
