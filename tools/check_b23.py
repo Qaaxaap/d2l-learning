@@ -261,6 +261,18 @@ def main() -> int:
         assert torch.allclose(weights, want_w, atol=1e-5), "权重与手算不一致"
         assert torch.allclose(out, want, atol=1e-5), "输出与手算不一致"
 
+    @case("T4 手算例子：三组 w 的输出")
+    def _t4c():
+        queries = torch.tensor([[1.0]])
+        keys = torch.tensor([[0.0, 1.0, 2.0]])
+        values = torch.tensor([[0.0, 10.0, 100.0]])
+        for w, want in [(1.0, 31.93), (10.0, 10.0), (0.0, 36.67)]:
+            out, _ = mod.nadaraya_watson(queries, keys, values, w=w)
+            assert abs(out.item() - want) < 0.05, (
+                f"w={w} 时输出应为 {want}，得到 {out.item():.4f}。"
+                "检查打分公式是否用了 -0.5 * ((q-k)*w)**2"
+            )
+
     @case("T4 w 变大时更关注最近的点")
     def _t4b():
         queries = torch.tensor([[1.0]])
