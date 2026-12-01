@@ -57,28 +57,139 @@ def masked_softmax(X: torch.Tensor, valid_lens: torch.Tensor | None
 ```python
 class AdditiveAttention(nn.Module):
     def __init__(self, key_size: int, query_size: int, num_hiddens: int) -> None:
-        """三个无偏置的 Linear：W_q、W_k、w_v。"""
+        """建三个无偏置的 Linear，再初始化 self.attention_weights。"""
 
     def forward(self, queries: torch.Tensor, keys: torch.Tensor,
                 values: torch.Tensor, valid_lens: torch.Tensor | None = None
                 ) -> torch.Tensor:
-        """queries: (batch, n_q, q)  keys: (batch, n_k, k)  values: (batch, n_k, v)
-
-        返回 (batch, n_q, v)，并把权重存进 self.attention_weights。
-        """
+        """返回 (batch, n_q, v)，并把权重存进 self.attention_weights。"""
 ```
 
-**打分函数**：$a(\boldsymbol{q},\boldsymbol{k}) = \boldsymbol{w}_v^\top\tanh(\boldsymbol{W}_q\boldsymbol{q} + \boldsymbol{W}_k\boldsymbol{k})$
+### 拿着 queries 去哪里查
+
+**去 `keys` 里查，取回 `values`**。
+
+`forward` 收到的三个张量：
+
+| 参数 | 形状 | 是什么 |
+|---|---|---|
+| `queries` | `(batch, n_q, q)` | `n_q` 个查询，每个 `q` 维 |
+| `keys` | `(batch, n_k, k)` | `n_k` 个键，每个 `k` 维 |
+| `values` | `(batch, n_k, v)` | `n_k` 个值，每个 `v` 维，**与 keys 一一对应** |
+
+**`n_q` 与 `n_k` 可以不等。`q` 与 `k` 也可以不等**。前两个投影把它们各自映射到
+`num_hiddens` 维，之后才能相加。
+
+**五个动作**：
+
+1. 每个查询与每个键算一个分数，得到 `(batch, n_q, n_k)`。
+2. 分数过 softmax（归一化在键那一维），得到权重，形状不变。
+3. 把权重存进 `self.attention_weights`。
+4. 用权重对 `values` 加权求和：`(batch, n_q, n_k) @ (batch, n_k, v)`。
+5. 返回 `(batch, n_q, v)`。
+
+**为什么 `values` 的个数与 `keys` 一样**：第 $i$ 个键对应第 $i$ 个值。
+权重说「这个查询在第 $i$ 个键上放多少注意力」，就按这个权重取回第 $i$ 个值。
+
+**`batch` 这一维始终独立**。第 0 个样本的查询只看第 0 个样本的键，
+不会串到别的样本上。
+
+### `__init__` 建什么
+
+| 属性 | 怎么建 | 输入形状 → 输出形状 |
+|---|---|---|
+| `self.W_q` | `nn.Linear(query_size, num_hiddens, bias=False)` | `(..., q)` → `(..., h)` |
+| `self.W_k` | `nn.Linear(key_size, num_hiddens, bias=False)` | `(..., k)` → `(..., h)` |
+| `self.w_v` | `nn.Linear(num_hiddens, 1, bias=False)` | `(..., h)` → `(..., 1)` |
+| `self.attention_weights` | `None` | 前向时赋值 |
+
+**`query_size` 与 `key_size` 可以不等**。加性注意力允许查询与键的特征维不同，
+两个投影把它们映射到同一个 `num_hiddens` 之后才能相加。这是它相对点积注意力的优势。
+
+**`bias=False` 的理由**：加性注意力的打分函数里有 `tanh`，偏置加进去是非线性的，
+不能被后面的 `w_v` 吸收，所以省掉。加也行，断言照样过。
+
+### `self.attention_weights` 是什么
+
+**它是一个普通属性，不是参数**。三件事要记住：
+
+1. **在 `__init__` 里初始化成 `None`**：
+   `self.attention_weights: torch.Tensor | None = None`
+2. **在 `forward` 末尾赋值**：`self.attention_weights = weights`
+3. **不要**用 `nn.Parameter`，**不要** `register_buffer`。每次前向都会重新算，
+   它不属于模型参数，也不该进 `state_dict`。
+
+**形状**：`(batch, n_q, n_k)`。与第 2 节的分数矩阵同形，行是查询，列是键。
+
+**用途**：调用方读它来画图，看模型「注意」了哪些位置。训练时用不到。
+
+### `forward` 的形状逐步
+
+假设 `batch=2`、`n_q=3`、`n_k=5`、`q=4`、`k=6`、`h=8`、`v=7`。
+
+| 步 | 操作 | 形状 |
+|---|---|---|
+| 1 | `queries` 过 `W_q` | `(2, 3, 4)` → `(2, 3, 8)` |
+| 2 | `keys` 过 `W_k` | `(2, 5, 6)` → `(2, 5, 8)` |
+| 3 | 第 1 步结果加一维 | `(2, 3, 1, 8)` |
+| 4 | 第 2 步结果加一维 | `(2, 1, 5, 8)` |
+| 5 | 两者相加（广播） | `(2, 3, 5, 8)` |
+| 6 | `tanh` | `(2, 3, 5, 8)` |
+| 7 | 过 `w_v` | `(2, 3, 5, 1)` |
+| 8 | `squeeze(-1)` | `(2, 3, 5)` |
+| 9 | softmax（最后一维） | `(2, 3, 5)` |
+| 10 | 存进 `self.attention_weights` | `(2, 3, 5)` |
+| 11 | 权重乘 `values`（`bmm`） | `(2, 3, 5)` @ `(2, 5, 7)` → `(2, 3, 7)` |
+
+**第 3、4 步的加维用 `unsqueeze`**：
+
+```python
+q = self.W_q(queries).unsqueeze(2)     # (b, n_q, 1, h)
+k = self.W_k(keys).unsqueeze(1)        # (b, 1, n_k, h)
+features = torch.tanh(q + k)           # (b, n_q, n_k, h)，靠广播
+```
+
+`(b, n_q, 1, h)` 与 `(b, 1, n_k, h)` 相加时，第 2 维的 `1` 会复制成 `n_k`，
+第 1 维的 `1` 会复制成 `n_q`。结果 `(b, n_q, n_k, h)` 就是「每个查询与每个键」的所有组合。
+
+### `valid_lens` 怎么用
+
+`valid_lens` 传进来时，softmax 那一步换成第 4 节的掩蔽 softmax。
+
+**不传时**（`None`）：直接 `torch.softmax(scores, dim=-1)`。
+
+**传了时**：先按第 4 节的五步构造掩码、把无效位置填成 `-1e6`，再 softmax。
+
+**关键**：`valid_lens` 的每个值表示「那个查询能看到几个键」。`n_k` 是键的总数，
+`valid_lens[i]` 之后的位置是填充。
+
+`self.attention_weights` 存的仍然是**掩蔽之后**的权重，被掩位置的权重是 0。
+
+### 检查
 
 | 检查 | 期望 |
 |---|---|
 | 输出形状 | `(batch, n_q, v)` |
-| 权重形状 | `(batch, n_q, n_k)` |
-| 每个 query 的权重和 | 1 |
-| 与手算 | 一致 |
+| `self.attention_weights` 形状 | `(batch, n_q, n_k)` |
+| 每个查询的权重和 | 1（`valid_lens=None` 时）|
+| 被掩位置的权重 | 0 |
+| 与手算 | 见下 |
 
-**广播**：`q` 的 `(b, n_q, h)` 与 `k` 的 `(b, n_k, h)` 要在中间插一维，
-扩成 `(b, n_q, 1, h)` 与 `(b, 1, n_k, h)` 才能相加。
+**手算的例子**。`batch=1`、`n_q=1`、`n_k=2`、`h=2`、`v=1`，权重取成全 1：
+
+```
+W_q = [[1, 0], [0, 1]]     queries = [[[1.0, 2.0]]]
+W_k = [[1, 0], [0, 1]]     keys = [[[3.0, 1.0], [0.0, 4.0]]]
+w_v = [[1.0], [1.0]]
+```
+
+第一步投影不做变换（权重是单位矩阵），直接相加：
+
+- 查询 `(1, 2)` 与键 `(3, 1)`：`[4, 3]`，tanh 得 `[0.9993, 0.9951]`，与 `w_v` 内积得 `1.9944`
+- 查询 `(1, 2)` 与键 `(0, 4)`：`[1, 6]`，tanh 得 `[0.7616, 0.99999]`，内积得 `1.7616`
+
+softmax 后是 `[0.558, 0.442]`。加权 `values=[[[10.0], [20.0]]]` 得
+`0.558 × 10 + 0.442 × 20 = 14.42`。
 
 ## T3 缩放点积注意力
 
