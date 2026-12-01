@@ -181,6 +181,69 @@ def main() -> int:
             "检查是否忘了除以 sqrt(d)"
         )
 
+    @case("T3 手算例子：输出 18.93")
+    def _t3c():
+        attn = mod.DotProductAttention()
+        queries = torch.tensor([[[1.0, 2.0]]])
+        keys = torch.tensor([[[3.0, 1.0], [0.0, 4.0]]])
+        values = torch.tensor([[[10.0], [20.0]]])
+        out = attn(queries, keys, values)
+        assert abs(out.item() - 18.93) < 0.02, (
+            f"题面手算例子的输出应为 18.93，得到 {out.item():.4f}。"
+            "检查有没有除以 sqrt(d)"
+        )
+        w = attn.attention_weights
+        assert abs(w[0, 0, 0].item() - 0.107) < 0.002, (
+            f"第一个权重应为 0.107，得到 {w[0, 0, 0].item():.4f}"
+        )
+
+    @case("T3 valid_lens：被掩位置权重为 0")
+    def _t3d():
+        torch.manual_seed(0)
+        b, nq, nk, d, v = 2, 2, 4, 3, 5
+        attn = mod.DotProductAttention()
+        attn.eval()
+        queries = torch.randn(b, nq, d)
+        keys = torch.randn(b, nk, d)
+        values = torch.randn(b, nk, v)
+        valid_lens = torch.tensor([2, 3])
+        out = attn(queries, keys, values, valid_lens)
+        w = attn.attention_weights
+        assert tuple(w.shape) == (b, nq, nk), (
+            f"权重形状应为 ({b},{nq},{nk})，得到 {tuple(w.shape)}"
+        )
+        # 样本 0 的第 3、4 个键是 padding
+        assert torch.allclose(w[0, :, 2:], torch.zeros(nq, 2), atol=1e-6), (
+            f"样本 0 后半段权重应为 0，得到 {w[0].tolist()}"
+        )
+        # 样本 1 只有第 4 个是 padding
+        assert torch.allclose(w[1, :, 3], torch.zeros(nq), atol=1e-6), (
+            f"样本 1 第 4 个权重应为 0，得到 {w[1].tolist()}"
+        )
+        assert torch.allclose(w.sum(-1), torch.ones(b, nq), atol=1e-5), (
+            "掩蔽之后每行权重和仍应是 1"
+        )
+
+    @case("T3 dropout：eval 下两次前向结果相同")
+    def _t3e():
+        torch.manual_seed(0)
+        b, nq, nk, d, v = 1, 2, 3, 4, 2
+        attn = mod.DotProductAttention(dropout=0.5)
+        attn.eval()
+        queries = torch.randn(b, nq, d)
+        keys = torch.randn(b, nk, d)
+        values = torch.randn(b, nk, v)
+        out1 = attn(queries, keys, values)
+        w1 = attn.attention_weights.clone()
+        out2 = attn(queries, keys, values)
+        w2 = attn.attention_weights
+        assert torch.allclose(w1, w2, atol=1e-6), (
+            "eval 模式下两次前向的权重应当相同。检查 dropout 层有没有被调用"
+        )
+        assert torch.allclose(out1, out2, atol=1e-6), (
+            "eval 模式下两次前向的输出应当相同"
+        )
+
     @case("T4 Nadaraya-Watson：形状与手算")
     def _t4a():
         torch.manual_seed(0)

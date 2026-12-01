@@ -9,6 +9,8 @@
 ## 需要的导入
 
 ```python
+import math
+
 import torch
 import torch.nn as nn
 ```
@@ -27,7 +29,7 @@ import torch.nn as nn
 | T2、T3 | `self.attention_weights` | 前向时赋值，形状 `(batch, n_q, n_k)` |
 
 **为什么全小写**：PEP 8 规定实例属性用小写加下划线。类名才用 CamelCase。
-数学公式里抄 $oldsymbol{W}_q$，代码里写 `w_q`，两边不冲突。
+数学公式里抄 $\boldsymbol{W}_q$，代码里写 `w_q`，两边不冲突。
 
 **`self.attention_weights` 在 `__init__` 里初始化成 `None`**，前向时覆盖。
 不要用 `nn.Parameter`，也不要 `register_buffer`。
@@ -227,22 +229,119 @@ softmax 后是 `[0.558, 0.442]`。加权 `values=[[[10.0], [20.0]]]` 得
 
 ```python
 class DotProductAttention(nn.Module):
-    def __init__(self, dropout: float = 0.0) -> None: ...
+    def __init__(self, dropout: float = 0.0) -> None:
+        """存一个 nn.Dropout，丢弃概率就是传进来的值。"""
 
     def forward(self, queries: torch.Tensor, keys: torch.Tensor,
                 values: torch.Tensor, valid_lens: torch.Tensor | None = None
                 ) -> torch.Tensor:
-        """queries: (batch, n_q, d)  keys: (batch, n_k, d)  values: (batch, n_k, v)
-
-        返回 (batch, n_q, v)，并把权重存进 self.attention_weights。
-        """
+        """返回 (batch, n_q, v)，并把权重存进 self.attention_weights。"""
 ```
+
+### 与 T2 的两处差别
+
+1. **不需要投影**。三个 Linear 全去掉，分数直接由内积给出。
+2. **查询与键必须同维**。`queries` 与 `keys` 的最后一维都要是 `d`。
+   长度不同就算不了内积，这也是 T2 存在的理由。
+
+### 五个动作
+
+按顺序做：
+
+1. **算分数**：`scores = torch.bmm(queries, keys.transpose(1, 2)) / math.sqrt(d)`
+2. **掩蔽**（只在 `valid_lens` 不是 `None` 时）：换成第 4 节的掩蔽 softmax
+3. **softmax**：`weights = torch.softmax(scores, dim=-1)`
+4. **dropout**：`weights = self.dropout(weights)`
+5. **存权重再加权求和**。先把 `weights` 赋给 `self.attention_weights`，再 `return torch.bmm(weights, values)`。
+
+### 形状逐步
+
+设 `batch=2`、`n_q=3`、`n_k=5`、`d=4`、`v=7`。
+
+| 步 | 操作 | 形状 |
+|---|---|---|
+| 1 | `queries` | `(2, 3, 4)` |
+| 2 | `keys` | `(2, 5, 4)` |
+| 3 | `keys.transpose(1, 2)` | `(2, 4, 5)` |
+| 4 | `bmm(queries, 第 3 步)` | `(2, 3, 5)` |
+| 5 | 除以 `sqrt(d)` | `(2, 3, 5)` |
+| 6 | softmax，最后一维 | `(2, 3, 5)` |
+| 7 | dropout | `(2, 3, 5)` |
+| 8 | 存进 `self.attention_weights` | `(2, 3, 5)` |
+| 9 | `bmm(第 8 步, values)` | `(2, 3, 7)` |
+
+**`d` 从哪来**：`queries.shape[-1]`。不用传参，从张量读。
+
+**`transpose(1, 2)` 做什么**：交换第 1、2 维，把 `(2, 5, 4)` 变成 `(2, 4, 5)`。
+这样 `bmm` 才能把最后两维当成矩阵相乘。
+
+### dropout 放在哪
+
+**放在 softmax 之后、乘 values 之前**。
+
+softmax 输出的权重和是 1。dropout 之后和小于 1，这是训练时有意为之，
+相当于随机丢掉一部分注意力。
+
+**`dropout=0.0` 时 `nn.Dropout(0)` 什么都不做**。断言默认用 0。
+
+**训练与推理不同**：`nn.Dropout` 在 `model.train()` 下随机丢弃，在 `model.eval()` 下不动。
+断言调用前如果没切 `eval()`，同一个输入两次调用的权重会不同。
+
+### `valid_lens` 怎么用
+
+与 T2 一样：传了就换成掩蔽 softmax，不传就直接 softmax。
+
+**被掩位置的权重是 0**。`self.attention_weights` 存的是 dropout 之后的值。
+
+### 为什么除以 sqrt(d)
+
+不除，分数的方差随 `d` 线性增长。`d = 64` 时点积的标准差约 8，
+softmax 会把绝大部分权重压在一个位置，接近 one-hot。
+除以 `sqrt(d)` 把方差压回 1，权重保持平缓。
+
+**断言查「`d=64` 时权重最大值小于 0.99」就是这个原因**。忘了除，这一条会失败。
+
+### 手算例子
+
+设 `batch=1`、`n_q=1`、`n_k=2`、`d=2`、`v=1`：
+
+```
+queries = [[[1.0, 2.0]]]
+keys    = [[[3.0, 1.0], [0.0, 4.0]]]
+values  = [[[10.0], [20.0]]]
+```
+
+**第 1 步，算内积**：
+
+- 查询 `[1, 2]` 与键 1 `[3, 1]`：`1×3 + 2×1 = 5`
+- 查询 `[1, 2]` 与键 2 `[0, 4]`：`1×0 + 2×4 = 8`
+
+**第 2 步，除以 `sqrt(2) = 1.4142`**：
+
+- `5 / 1.4142 = 3.5355`
+- `8 / 1.4142 = 5.6569`
+
+**第 3 步，softmax**：
+
+- 权重 = `[0.1070, 0.8930]`
+
+**第 4 步，加权求和**：
+
+- `0.1070 × 10 + 0.8930 × 20 = 1.070 + 17.860 = 18.93`
+
+**不除 `sqrt(d)` 会怎样**：分数是 `[5, 8]`，softmax 得 `[0.0474, 0.9526]`，
+明显更接近 one-hot。
+
+### 检查
 
 | 检查 | 期望 |
 |---|---|
 | 输出形状 | `(batch, n_q, v)` |
-| 与手算 | 一致 |
-| `d=64` 时权重的最大值 | **小于 0.99**（不接近 one-hot）|
+| `self.attention_weights` 形状 | `(batch, n_q, n_k)` |
+| 每个查询的权重和 | 1（`dropout=0` 且 `valid_lens=None` 时）|
+| 与手算 | 见上面的例子，输出 18.93 |
+| `d=64` 时权重最大值 | 小于 0.99 |
+| `eval()` 下两次前向 | 权重相同 |
 
 ## T4 Nadaraya-Watson
 
