@@ -101,6 +101,15 @@ class AdditiveAttention(nn.Module):
 | `self.W_q` | `nn.Linear(query_size, num_hiddens, bias=False)` | `(..., q)` → `(..., h)` |
 | `self.W_k` | `nn.Linear(key_size, num_hiddens, bias=False)` | `(..., k)` → `(..., h)` |
 | `self.w_v` | `nn.Linear(num_hiddens, 1, bias=False)` | `(..., h)` → `(..., 1)` |
+
+**`num_hiddens` 是什么**：打分用的中间空间维数。查询原来是 `query_size` 维、
+键原来是 `key_size` 维，两个投影把它们都映到 `num_hiddens` 维，长度一样了才能相加。
+它与 `query_size`、`key_size` 都没有关系，是一个自己定的超参数。
+讲义 5.2 有详细说明。
+
+**`w_v` 为什么是 `num_hiddens → 1`**：`tanh` 输出的是一段 `num_hiddens` 维的向量，
+但一个查询对一个键只能有一个分数。`w_v` 把这 `num_hiddens` 个数加权求和成一个数。
+这一层没有非线性。
 | `self.attention_weights` | `None` | 前向时赋值 |
 
 **`query_size` 与 `key_size` 可以不等**。加性注意力允许查询与键的特征维不同，
