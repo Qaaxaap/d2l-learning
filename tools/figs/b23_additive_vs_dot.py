@@ -88,7 +88,7 @@ arrow(9.5, 3.0, 9.5, 2.52)
 
 # 参数对比框
 ax.text(7.0, 1.1,
-        "无额外参数。分数直接由内积给出。\n要求 query 与 key 最后一维相同，都是 d。",
+        "无额外参数。分数直接由点积给出。\n要求 query 与 key 最后一维相同，都是 d。",
         ha="left", va="center", fontsize=10.5, linespacing=1.6, color="#333")
 
 ax.text(0.3, 0.9,
