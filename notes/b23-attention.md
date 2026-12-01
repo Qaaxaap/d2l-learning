@@ -103,7 +103,7 @@ $$\boldsymbol{c} = \boldsymbol{h}_T$$
 
 `d = 64` 表示每个查询由 64 个浮点数组成。键也一样，所以查询与键的形状里最后一维都是 `d`。
 
-**为什么查询与键必须同长**：第二步要算内积 $oldsymbol{q}^	op oldsymbol{k}$。
+**为什么查询与键必须同长**：第二步要算内积 $\boldsymbol{q}^\top \boldsymbol{k}$。
 两个向量做内积，长度必须一样。
 
 #### `v` 是什么

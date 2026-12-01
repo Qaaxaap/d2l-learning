@@ -301,6 +301,45 @@ B06 的 5.1.1 节讲了 `nn.Parameter` "不包起来优化器就看不到"，但
 写公式时避开 KaTeX 不认的命令，例如 `\eps` 要写成 `\epsilon`、`\R` 要写成 `\mathbb{R}`、
 `\argmax` 要写成 `\operatorname{argmax}`。写完在预览里扫一眼，别让公式挂在那里显示成报错。
 
+### 用脚本写含 LaTeX 的 markdown 时，反斜杠要双写
+
+2026-12-01 学习者在 B23 讲义里看到：
+
+```
+ParseError: KaTeX parse error: Unexpected character: '"' at position 1: \oldsymbol{q}^...
+```
+
+两个原因叠在一起：`\boldsymbol` 的 `\b` 被 Python 当成退格符（0x08），
+`\top` 的 `\t` 被当成制表符（0x09）。写进文件后公式就坏了。
+同一轮还在 `AGENTS.md` 里发现一处同样的损坏。
+
+**写的时候**：普通字符串里写 `\\boldsymbol`，或者用 raw 字符串 `r"\boldsymbol"`。
+前者更常见，后者更省事。
+
+**写完必须扫一遍**：
+
+```python
+import pathlib, unicodedata
+
+t = pathlib.Path("notes/xxx.md").read_text(encoding="utf-8")
+bad = [hex(ord(ch)) for ch in t if unicodedata.category(ch) == "Cc" and ch != "\n"]
+print("控制字符:", bad or "无")
+```
+
+要修的是四种：
+
+| 字节 | 被吃掉的是什么 |
+|---|---|
+| 0x08 | `\b`（`\boldsymbol`、`\beta`、`\bar`）|
+| 0x0c | `\f`（`\frac`、`\forall`）|
+| 0x0b | `\v`（`\vec`、`\varepsilon`）|
+| 0x0d | `\r`（`\rho`、`\mathbb`）|
+
+制表符 0x09 在代码块的缩进里合法。判断方法：出现在行中间（前面有非空格字符）的
+制表符，就是被吃掉的 `\t`（`\top`、`\theta`、`\times` 前面都会中招）。
+
+**这个错误只有渲染时才看得见**，文件本身是合法 UTF-8，`git diff` 也不显眼。
+
 ### PDF 版讲义（试点中，目前只有 B22）
 
 `notes/pdf/` 下放排版后的 PDF。源文件是 `.typ`（typst），改内容改源文件，不要改 PDF。
@@ -554,7 +593,7 @@ MXNet 的对照只在一种情况下有价值：**同一个概念两边默认行
   "定义不自足就算了，这简略程度，你是给初学者看的吗"。
   查下来那版 300 行、25 个三级小节里的 16 个，每节都是「结论 + 一句话」：
   语言模型只有公式没有用途例子、马尔可夫假设没讲「为什么叫假设」、
-  RNN 公式前面没有 MLP 的铺垫（读者不知道 $oldsymbol{H}_{t-1}oldsymbol{W}_{hh}$ 从哪来）、
+  RNN 公式前面没有 MLP 的铺垫（读者不知道 $\boldsymbol{H}_{t-1}\boldsymbol{W}_{hh}$ 从哪来）、
   参数爆炸没算过具体数字、两种采样的动机一句话带过。
   **判断方法**：每一节问三件事——这个概念解决什么问题、它是什么（定义 + 符号）、
   具体到一个例子长什么样。三样缺一样就是没写完。
