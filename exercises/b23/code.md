@@ -15,6 +15,23 @@ import torch.nn as nn
 
 `valid_lens` 可能为空，签名里写成 `torch.Tensor | None`。
 
+## 断言按名字读的属性
+
+断言脚本会从你的对象上按名字取属性。下面这几个必须照写，改名会报 `AttributeError`。
+
+| 题 | 必须有的属性 | 是什么 |
+|---|---|---|
+| T2 | `self.w_q` | `nn.Linear(query_size, num_hiddens, bias=False)` |
+| T2 | `self.w_k` | `nn.Linear(key_size, num_hiddens, bias=False)` |
+| T2 | `self.w_v` | `nn.Linear(num_hiddens, 1, bias=False)` |
+| T2、T3 | `self.attention_weights` | 前向时赋值，形状 `(batch, n_q, n_k)` |
+
+**为什么全小写**：PEP 8 规定实例属性用小写加下划线。类名才用 CamelCase。
+数学公式里抄 $oldsymbol{W}_q$，代码里写 `w_q`，两边不冲突。
+
+**`self.attention_weights` 在 `__init__` 里初始化成 `None`**，前向时覆盖。
+不要用 `nn.Parameter`，也不要 `register_buffer`。
+
 ## 先看一段：这一章做什么
 
 四个零件：掩蔽 softmax、加性注意力、缩放点积注意力、Nadaraya-Watson 核回归。
@@ -98,9 +115,15 @@ class AdditiveAttention(nn.Module):
 
 | 属性 | 怎么建 | 输入形状 → 输出形状 |
 |---|---|---|
-| `self.W_q` | `nn.Linear(query_size, num_hiddens, bias=False)` | `(..., q)` → `(..., h)` |
-| `self.W_k` | `nn.Linear(key_size, num_hiddens, bias=False)` | `(..., k)` → `(..., h)` |
+| `self.w_q` | `nn.Linear(query_size, num_hiddens, bias=False)` | `(..., q)` → `(..., h)` |
+| `self.w_k` | `nn.Linear(key_size, num_hiddens, bias=False)` | `(..., k)` → `(..., h)` |
 | `self.w_v` | `nn.Linear(num_hiddens, 1, bias=False)` | `(..., h)` → `(..., 1)` |
+
+**断言会读这些属性名**。必须叫 `self.w_q`、`self.w_k`、`self.w_v`、`self.attention_weights`。
+改名之后断言找不到，会报 `AttributeError`。
+
+**为什么全小写**：PEP 8 规定实例属性用小写加下划线。类名才用 CamelCase。
+数学公式里仍写 $\boldsymbol{W}_q$，代码里写 `w_q`，两边不冲突。
 
 **`num_hiddens` 是什么**：打分用的中间空间维数。查询原来是 `query_size` 维、
 键原来是 `key_size` 维，两个投影把它们都映到 `num_hiddens` 维，长度一样了才能相加。
@@ -138,8 +161,8 @@ class AdditiveAttention(nn.Module):
 
 | 步 | 操作 | 形状 |
 |---|---|---|
-| 1 | `queries` 过 `W_q` | `(2, 3, 4)` → `(2, 3, 8)` |
-| 2 | `keys` 过 `W_k` | `(2, 5, 6)` → `(2, 5, 8)` |
+| 1 | `queries` 过 `w_q` | `(2, 3, 4)` → `(2, 3, 8)` |
+| 2 | `keys` 过 `w_k` | `(2, 5, 6)` → `(2, 5, 8)` |
 | 3 | 第 1 步结果加一维 | `(2, 3, 1, 8)` |
 | 4 | 第 2 步结果加一维 | `(2, 1, 5, 8)` |
 | 5 | 两者相加（广播） | `(2, 3, 5, 8)` |
@@ -153,8 +176,8 @@ class AdditiveAttention(nn.Module):
 **第 3、4 步的加维用 `unsqueeze`**：
 
 ```python
-q = self.W_q(queries).unsqueeze(2)     # (b, n_q, 1, h)
-k = self.W_k(keys).unsqueeze(1)        # (b, 1, n_k, h)
+q = self.w_q(queries).unsqueeze(2)     # (b, n_q, 1, h)
+k = self.w_k(keys).unsqueeze(1)        # (b, 1, n_k, h)
 features = torch.tanh(q + k)           # (b, n_q, n_k, h)，靠广播
 ```
 
@@ -187,8 +210,8 @@ features = torch.tanh(q + k)           # (b, n_q, n_k, h)，靠广播
 **手算的例子**。`batch=1`、`n_q=1`、`n_k=2`、`h=2`、`v=1`，权重取成全 1：
 
 ```
-W_q = [[1, 0], [0, 1]]     queries = [[[1.0, 2.0]]]
-W_k = [[1, 0], [0, 1]]     keys = [[[3.0, 1.0], [0.0, 4.0]]]
+w_q = [[1, 0], [0, 1]]     queries = [[[1.0, 2.0]]]
+w_k = [[1, 0], [0, 1]]     keys = [[[3.0, 1.0], [0.0, 4.0]]]
 w_v = [[1.0], [1.0]]
 ```
 
@@ -272,13 +295,13 @@ def masked_softmax(X, valid_lens):
 class AdditiveAttention(nn.Module):
     def __init__(self, key_size, query_size, num_hiddens):
         super().__init__()
-        self.W_q = nn.Linear(query_size, num_hiddens, bias=False)
-        self.W_k = nn.Linear(key_size, num_hiddens, bias=False)
+        self.w_q = nn.Linear(query_size, num_hiddens, bias=False)
+        self.w_k = nn.Linear(key_size, num_hiddens, bias=False)
         self.w_v = nn.Linear(num_hiddens, 1, bias=False)
 
     def forward(self, queries, keys, values):
-        q = self.W_q(queries)
-        k = self.W_k(keys)
+        q = self.w_q(queries)
+        k = self.w_k(keys)
         features = torch.tanh(q + k)
         scores = self.w_v(features).squeeze(-1)
         return torch.bmm(F.softmax(scores, dim=-1), values)

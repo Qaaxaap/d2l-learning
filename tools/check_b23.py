@@ -133,8 +133,8 @@ def main() -> int:
         out = attn(queries, keys, values)
 
         with torch.no_grad():
-            qq = attn.W_q(queries)
-            kk = attn.W_k(keys)
+            qq = attn.w_q(queries)
+            kk = attn.w_k(keys)
             feats = torch.tanh(qq.unsqueeze(2) + kk.unsqueeze(1))
             scores = attn.w_v(feats).squeeze(-1)
             w = F.softmax(scores, dim=-1)

@@ -47,8 +47,8 @@ def masked_softmax(X: torch.Tensor, valid_lens):
 class AdditiveAttention(nn.Module):
     def __init__(self, key_size: int, query_size: int, num_hiddens: int):
         super().__init__()
-        self.W_q = nn.Linear(query_size, num_hiddens, bias=False)
-        self.W_k = nn.Linear(key_size, num_hiddens, bias=False)
+        self.w_q = nn.Linear(query_size, num_hiddens, bias=False)
+        self.w_k = nn.Linear(key_size, num_hiddens, bias=False)
         self.w_v = nn.Linear(num_hiddens, 1, bias=False)
         self.attention_weights = None
 
@@ -57,8 +57,8 @@ class AdditiveAttention(nn.Module):
 
         返回 (batch, n_q, v)。
         """
-        q = self.W_q(queries)                      # (b, n_q, h)
-        k = self.W_k(keys)                         # (b, n_k, h)
+        q = self.w_q(queries)                      # (b, n_q, h)
+        k = self.w_k(keys)                         # (b, n_k, h)
         features = torch.tanh(q.unsqueeze(2) + k.unsqueeze(1))   # (b, n_q, n_k, h)
         scores = self.w_v(features).squeeze(-1)    # (b, n_q, n_k)
         self.attention_weights = masked_softmax(scores, valid_lens)
