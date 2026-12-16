@@ -44,20 +44,22 @@ class MultiHeadAttention(nn.Module):
         self.W_o = nn.Linear(num_hiddens, num_hiddens, bias=bias)
 
     def forward(self, queries, keys, values, valid_lens=None):
-        """三个张量形状 (batch, n, d)。返回 (batch, n_q, num_hiddens)。"""
+        """queries (batch, n_q, q)，keys/values (batch, n_k, k/v)，返回 (batch, n_q, num_hiddens)。"""
         q = transpose_qkv(self.W_q(queries), self.num_heads)
         k = transpose_qkv(self.W_k(keys), self.num_heads)
         v = transpose_qkv(self.W_v(values), self.num_heads)
 
         mask = None
         if valid_lens is not None:
-            # 每个头各一份有效长度
-            lens = torch.repeat_interleave(valid_lens, self.num_heads, dim=0)
+            # valid_lens: (batch,) 或 (batch, n_q)
+            lens = valid_lens
+            if lens.dim() == 1:
+                lens = lens.unsqueeze(1)                       # (batch, 1)
+            # 每个头的长度与它所属的样本相同：(batch, 1) 或 (batch, n_q) -> (batch*h, ...)
+            lens = torch.repeat_interleave(lens, self.num_heads, dim=0)
             n_k = k.shape[1]
-            # (batch*heads, n_k)，True 表示允许
-            mask = torch.arange(n_k, device=k.device)[None, :] < lens[:, None]
-            # (b*h, n_k) -> (b*h, 1, n_k)，让查询那一维广播
-            mask = mask[:, None, :]
+            # True 表示允许。一维时广播出 (b*h, 1, n_k)，二维时是 (b*h, n_q, n_k)
+            mask = torch.arange(n_k, device=k.device)[None, :] < lens[..., None]
 
         out = F.scaled_dot_product_attention(
             q, k, v, attn_mask=mask,
@@ -137,17 +139,16 @@ class EncoderBlock(nn.Module):
 
 第 1 处：`transpose_qkv` 里直接 `reshape(-1, n, p // h)`
     那样是按位置切分，不是按头切分。必须先 reshape 成 `(batch, n, h, p/h)`
-    再 transpose，最后拍平。
-    改法：三步走（讲义 2.1）。
+    再 permute，最后拍平。
+    改法：三步走（讲义 2.3）。
 
 第 2 处：`PositionalEncoding` 的 P 用 `nn.Parameter` 包了
     位置编码由公式算出来，不该被训练。用 `register_buffer` 存，不进优化器。
     改法：`self.register_buffer("P", P)`。
 
-第 3 处：`EncderBlock.forward` 里先加法再 dropout 的顺序反了
-    AddNorm 是 `LayerNorm(dropout(sublayer(X)) + X)`——dropout 作用于子层输出，
-    不是作用于加上残差之后。顺序反了会把残差路径也随机丢弃。
-    改法：先对子层输出 dropout，再加 X，最后归一化。
+第 3 处：`AddNorm.forward` 写成 `self.ln(self.dropout(Y + X))`
+    dropout 加到了残差路径上。正确顺序是 `self.ln(self.dropout(Y) + X)`，
+    dropout 只作用于子层输出。
 """
 
 

@@ -2,6 +2,8 @@
 
 markdown 版在 `notes/`。这里是排版后的 PDF，同一个内容的另一种呈现。
 
+目前有 B22 与 B24 两份。B24 的图用 typst 原生框线画，不依赖位图。
+
 ## 为什么另做一份
 
 markdown 只能线性排。形状、数据流、对比这三类内容，文字和表格表达起来费劲。
@@ -53,6 +55,7 @@ pdftoppm -png -gray -r 100 b22.pdf /tmp/x
 ```bash
 cd notes/pdf
 typst compile b22.typ b22.pdf
+typst compile b24.typ b24.pdf
 ```
 
 改内容改 `b22.typ`，不要改 PDF。字体用系统里的 Noto Serif CJK SC 与 DejaVu Sans Mono。

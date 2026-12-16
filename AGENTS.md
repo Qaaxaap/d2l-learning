@@ -340,10 +340,11 @@ print("控制字符:", bad or "无")
 
 **这个错误只有渲染时才看得见**，文件本身是合法 UTF-8，`git diff` 也不显眼。
 
-### PDF 版讲义（试点中，目前只有 B22）
+### PDF 版讲义（试点中，目前有 B22 与 B24）
 
 `notes/pdf/` 下放排版后的 PDF。源文件是 `.typ`（typst），改内容改源文件，不要改 PDF。
 重新生成：`cd notes/pdf && typst compile b22.typ b22.pdf`。
+B24 同法：`typst compile b24.typ b24.pdf`。
 
 **为什么另做一份**。markdown 只能线性排，形状、数据流、对比这三类内容表达费劲。
 PDF 版把这几类直接画出来，B22 的 markdown 526 行对应 PDF 11 页，多出来的是 6 张图。

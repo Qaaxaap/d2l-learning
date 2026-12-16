@@ -30,7 +30,7 @@ def transpose_output(X: torch.Tensor, num_heads: int) -> torch.Tensor:
     """(batch * num_heads, n, p / num_heads) -> (batch, n, p)。"""
 ```
 
-**三步**（讲义 2.1）：reshape 拆头、permute 把头挪到批量旁、reshape 拍平。
+**三步**（讲义 2.3）：reshape 拆头、permute 把头挪到批量旁、reshape 拍平。
 逆变换反过来做。
 
 | 检查 | 期望 |
@@ -47,14 +47,20 @@ class MultiHeadAttention(nn.Module):
     def __init__(self, key_size: int, query_size: int, value_size: int,
                  num_hiddens: int, num_heads: int, dropout: float = 0.0,
                  bias: bool = False) -> None:
-        """四个无偏置的 nn.Linear：W_q、W_k、W_v、W_o。"""
+        """四个 nn.Linear：W_q、W_k、W_v、W_o，是否带偏置由 bias 决定。"""
 
     def forward(self, queries: torch.Tensor, keys: torch.Tensor,
                 values: torch.Tensor, valid_lens: torch.Tensor | None = None
                 ) -> torch.Tensor:
-        """三个张量形状 (batch, n, d)。返回 (batch, n_q, num_hiddens)。
+        """queries: (batch, n_q, query_size)
+        keys:    (batch, n_k, key_size)
+        values:  (batch, n_k, value_size)
+        返回 (batch, n_q, num_hiddens)。n_q 与 n_k 可以不同。
 
-        valid_lens：形状 (batch,) 的整数张量，每个样本的键值有效长度。
+        valid_lens 三种形式：
+          None                      不掩蔽
+          (batch,)                  每个样本一个键值有效长度，该样本所有查询共用
+          (batch, n_q)              每个查询一个有效长度，因果掩码用这种
         """
 ```
 
@@ -71,11 +77,11 @@ class MultiHeadAttention(nn.Module):
 
 | 步 | 操作 | 形状 |
 |---|---|---|
-| 1 | 三个投影 | `(batch, n, q)` / `(batch, n, k)` / `(batch, n, v)` → 都是 `(batch, n, h)` |
-| 2 | `transpose_qkv` 分头 | `(batch * heads, n, h / heads)` |
-| 3 | 注意力 | 同形状 |
-| 4 | `transpose_output` 拼回来 | `(batch, n, h)` |
-| 5 | `W_o` | `(batch, n, h)` |
+| 1 | 三个投影 | `(batch, n_q, q)` / `(batch, n_k, k)` / `(batch, n_k, v)` → `(batch, n_q, h)` / `(batch, n_k, h)` / `(batch, n_k, h)` |
+| 2 | `transpose_qkv` 分头 | `(batch * heads, n_q, h / heads)`，键值同理用 `n_k` |
+| 3 | 注意力 | `(batch * heads, n_q, h / heads)` |
+| 4 | `transpose_output` 拼回来 | `(batch, n_q, h)` |
+| 5 | `W_o` | `(batch, n_q, h)` |
 
 **内部怎么算注意力**：用 torch 自带的
 
@@ -83,22 +89,24 @@ class MultiHeadAttention(nn.Module):
 F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=...)
 ```
 
-它的用法见讲义 1.4 节。`mask` 用 bool，`True` 表示允许。
+它的用法见讲义 7 节。`mask` 用 bool，`True` 表示允许。
 
-**`attn_mask` 从 `valid_lens` 构造**。约束三条：
+**`attn_mask` 从 `valid_lens` 构造**。约束：
 
-1. `valid_lens` 形状 `(batch,)`，值是每个样本的键值有效长度。
-2. 传进注意力时批量维是 `batch * num_heads`，所以掩码要能广播到这一维。
-3. 第 `i` 个样本的后 `n_k - valid_lens[i]` 个键是 `False`，其余是 `True`。
+1. 传进注意力时批量维是 `batch * num_heads`，掩码要能广播到这一维。
+2. `valid_lens` 为 `(batch,)` 时，每个样本的所有查询用同一个掩码行，掩码可广播成 `(batch * heads, 1, n_k)`。
+3. `valid_lens` 为 `(batch, n_q)` 时，每个查询一行，掩码形状是 `(batch * heads, n_q, n_k)`。
+4. 第 `i` 个值 `L` 表示：这个样本（或这个查询）只看前 `L` 个键；第 `L` 个起是 `False`。
 
 构造方式自己定，断言只看行为。
 
 | 检查 | 期望 |
 |---|---|
-| 输出形状 | `(batch, n_q, num_hiddens)` |
+| 输出形状 | `(batch, n_q, num_hiddens)`，`n_q` 与 `n_k` 可以不同 |
 | `num_heads=1` 时 | 等价于单头缩放点积注意力 |
 | 各头的结果 | 互不相同（说明真的分了头）|
-| `valid_lens` | 超出长度的键不参与注意力 |
+| 一维 `valid_lens` | 超出长度的键不参与注意力 |
+| 二维 `valid_lens` | 每个查询按自己的长度掩蔽 |
 
 ## T3 位置编码
 
@@ -232,10 +240,8 @@ class AddNorm(nn.Module):
         return self.ln(self.dropout(Y + X))
 ```
 
-三处分别指：**`transpose_qkv` 的切法**、**`P` 的存放方式**、**`AddNorm` 里 dropout 的位置**。
+三处分别在 `transpose_qkv`、`PositionalEncoding`、`AddNorm` 里。先自己找，卡住再看提示：
 
-三段提示：
-
-1. 第一处会把每个位置的前几段通道当成一个头。
-2. 第二处会让位置编码参与训练。
-3. 第三处会把残差路径也随机丢掉。
+1. `transpose_qkv`：直接 reshape 之后，批量 0 的位置 1 装的是哪个样本、哪个位置的哪几段。
+2. `PositionalEncoding`：把 `P` 包成 `nn.Parameter` 之后，它进不进优化器。
+3. `AddNorm`：`dropout(Y + X)` 与 `dropout(Y) + X` 差在哪。

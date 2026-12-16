@@ -152,6 +152,54 @@ def main() -> int:
             "后面的键改了输出不该变"
         )
 
+    @case("T2 n_q 与 n_k 可以不同")
+    def _t2e():
+        torch.manual_seed(0)
+        mha = mod.MultiHeadAttention(
+            key_size=8, query_size=6, value_size=7,
+            num_hiddens=12, num_heads=3, dropout=0.0)
+        mha.eval()
+        q = torch.randn(2, 3, 6)
+        k = torch.randn(2, 5, 8)
+        v = torch.randn(2, 5, 7)
+        out = mha(q, k, v)
+        assert tuple(out.shape) == (2, 3, 12), (
+            f"n_q=3、n_k=5 时输出应是 (batch, n_q, num_hiddens)=(2,3,12)，"
+            f"得到 {tuple(out.shape)}。检查是否把键值个数也写成了 n_q"
+        )
+
+    @case("T2 二维 valid_lens：每个查询各自有效长度")
+    def _t2f():
+        torch.manual_seed(0)
+        mha = mod.MultiHeadAttention(
+            key_size=8, query_size=8, value_size=8,
+            num_hiddens=8, num_heads=2, dropout=0.0)
+        mha.eval()
+        X = torch.randn(2, 4, 8)
+        valid_lens = torch.tensor([[1, 2, 3, 4], [2, 2, 2, 2]])
+        out = mha(X, X, X, valid_lens)
+        # 样本 0 查询 0 只看键 0：改键 1..3，输出不变
+        X2 = X.clone()
+        X2[0, 1:] = torch.randn(3, 8) * 10
+        out2 = mha(X2, X2, X2, valid_lens)
+        assert torch.allclose(out[0, 0], out2[0, 0], atol=1e-5), (
+            "valid_lens[0,0]=1 时，查询 0 只能看第 0 个键"
+        )
+        # 样本 0 查询 1 只看键 0..1：改键 2..3，输出不变
+        X3 = X.clone()
+        X3[0, 2:] = torch.randn(2, 8) * 10
+        out3 = mha(X3, X3, X3, valid_lens)
+        assert torch.allclose(out[0, 1], out3[0, 1], atol=1e-5), (
+            "valid_lens[0,1]=2 时，查询 1 只能看前 2 个键"
+        )
+        # 样本 1 的所有查询长度都是 2
+        X4 = X.clone()
+        X4[1, 2:] = torch.randn(2, 8) * 10
+        out4 = mha(X4, X4, X4, valid_lens)
+        assert torch.allclose(out[1, 1], out4[1, 1], atol=1e-5), (
+            "valid_lens[1,1]=2 时，样本 1 的查询 1 只能看前 2 个键"
+        )
+
     @case("T3 位置编码：形状与具体值")
     def _t3a():
         pe = mod.PositionalEncoding(num_hiddens=8, dropout=0.0, max_len=10)
