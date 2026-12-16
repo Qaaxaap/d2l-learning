@@ -103,12 +103,12 @@ def main() -> int:
         out = mha(q, k, v)
 
         with torch.no_grad():
-            qq = mha.W_q(q)
-            kk = mha.W_k(k)
-            vv = mha.W_v(v)
+            qq = mha.w_q(q)
+            kk = mha.w_k(k)
+            vv = mha.w_v(v)
             scores = torch.bmm(qq, kk.transpose(1, 2)) / math.sqrt(8)
             w = F.softmax(scores, dim=-1)
-            want = mha.W_o(torch.bmm(w, vv))
+            want = mha.w_o(torch.bmm(w, vv))
         assert torch.allclose(out, want, atol=1e-5), (
             f"头数为 1 时应当等价于单头缩放点积注意力，"
             f"最大差 {(out - want).abs().max().item():.6f}"
@@ -123,15 +123,15 @@ def main() -> int:
         mha.eval()
         X = torch.randn(1, 4, 8)
         with torch.no_grad():
-            q = mod.transpose_qkv(mha.W_q(X), 4)      # (4, 4, 2)
-            k = mod.transpose_qkv(mha.W_k(X), 4)
-            v = mod.transpose_qkv(mha.W_v(X), 4)
+            q = mod.transpose_qkv(mha.w_q(X), 4)      # (4, 4, 2)
+            k = mod.transpose_qkv(mha.w_k(X), 4)
+            v = mod.transpose_qkv(mha.w_v(X), 4)
             heads = F.scaled_dot_product_attention(q, k, v)
         # 四个头是四组不同投影，结果不该相同
         for i in range(1, 4):
             assert not torch.allclose(heads[0], heads[i], atol=1e-4), (
                 f"第 0 个头与第 {i} 个头的结果相同，说明四个头用了同一组投影。"
-                "每个头要有自己的 W_q、W_k、W_v"
+                "每个头要有自己的 w_q、w_k、w_v"
             )
 
     @case("T2 有效长度掩蔽")
@@ -241,7 +241,24 @@ def main() -> int:
         assert tuple(out.shape) == (2, 4, 8), f"形状应不变，得到 {tuple(out.shape)}"
         want = X + pe.P[:, :4, :]
         assert torch.allclose(out, want, atol=1e-6), (
-            "前向应当是 X + P[:, :n, :]。检查有没有加错位置"
+            "前向应当是 Dropout(X + P[:, :n, :])；dropout=0 时等于 X + P[:, :n, :]"
+        )
+
+    @case("T3 前向的 Dropout")
+    def _t3d():
+        torch.manual_seed(0)
+        pe = mod.PositionalEncoding(num_hiddens=8, dropout=1.0, max_len=10)
+        X = torch.randn(2, 4, 8)
+        pe.train()
+        out = pe(X)
+        assert out.abs().max().item() == 0.0, (
+            "训练模式下 dropout=1.0 时输出应全为 0，检查前向有没有过 self.dropout"
+        )
+        pe.eval()
+        out = pe(X)
+        want = X + pe.P[:, :4, :]
+        assert torch.allclose(out, want, atol=1e-6), (
+            "eval 模式下 dropout 不丢弃，输出应为 X + P[:, :n, :]"
         )
 
     @case("T4 AddNorm 的顺序")

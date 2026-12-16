@@ -38,16 +38,16 @@ class MultiHeadAttention(nn.Module):
         super().__init__()
         self.num_heads = num_heads
         self.dropout = dropout
-        self.W_q = nn.Linear(query_size, num_hiddens, bias=bias)
-        self.W_k = nn.Linear(key_size, num_hiddens, bias=bias)
-        self.W_v = nn.Linear(value_size, num_hiddens, bias=bias)
-        self.W_o = nn.Linear(num_hiddens, num_hiddens, bias=bias)
+        self.w_q = nn.Linear(query_size, num_hiddens, bias=bias)
+        self.w_k = nn.Linear(key_size, num_hiddens, bias=bias)
+        self.w_v = nn.Linear(value_size, num_hiddens, bias=bias)
+        self.w_o = nn.Linear(num_hiddens, num_hiddens, bias=bias)
 
     def forward(self, queries, keys, values, valid_lens=None):
         """queries (batch, n_q, q)，keys/values (batch, n_k, k/v)，返回 (batch, n_q, num_hiddens)。"""
-        q = transpose_qkv(self.W_q(queries), self.num_heads)
-        k = transpose_qkv(self.W_k(keys), self.num_heads)
-        v = transpose_qkv(self.W_v(values), self.num_heads)
+        q = transpose_qkv(self.w_q(queries), self.num_heads)
+        k = transpose_qkv(self.w_k(keys), self.num_heads)
+        v = transpose_qkv(self.w_v(values), self.num_heads)
 
         mask = None
         if valid_lens is not None:
@@ -66,7 +66,7 @@ class MultiHeadAttention(nn.Module):
             dropout_p=self.dropout if self.training else 0.0,
         )
         out = transpose_output(out, self.num_heads)
-        return self.W_o(out)
+        return self.w_o(out)
 
 
 # ---------- T3 位置编码 ----------
