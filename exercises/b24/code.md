@@ -30,7 +30,7 @@ def transpose_output(X: torch.Tensor, num_heads: int) -> torch.Tensor:
     """(batch * num_heads, n, p / num_heads) -> (batch, n, p)。"""
 ```
 
-**三步**（讲义 2.1）：reshape 拆头、transpose 把头挪到批量旁、reshape 拍平。
+**三步**（讲义 2.1）：reshape 拆头、permute 把头挪到批量旁、reshape 拍平。
 逆变换反过来做。
 
 | 检查 | 期望 |
@@ -39,7 +39,6 @@ def transpose_output(X: torch.Tensor, num_heads: int) -> torch.Tensor:
 | 第 i 个头的内容 | 等于 `X[:, :, i*(p/h) : (i+1)*(p/h)]` |
 | 两个函数互逆 | 转一圈回到原值 |
 
-**不能直接 `reshape(-1, n, p // h)`**：那样是按位置切分，不是按头切分。
 
 ## T2 多头注意力
 
@@ -160,8 +159,6 @@ class EncoderBlock(nn.Module):
         """X 形状 (batch, n, num_hiddens)。返回同形状。"""
 ```
 
-**`AddNorm` 的顺序**：`LayerNorm(dropout(Y) + X)`。dropout 作用于**子层输出**，
-不是作用于加上残差之后。
 
 **`AddNorm` 内部**
 

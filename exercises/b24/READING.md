@@ -4,36 +4,47 @@
 
 | 材料 | 位置 | 预估 |
 |---|---|---|
-| 讲义 | `notes/b24-transformer.md` | 45 分钟 |
-| 纸质书 | **无**，第一版没有注意力之后的内容 | — |
+| 讲义 | `notes/b24-transformer.md` | 50 分钟 |
+| 纸质书 | 无，第一版没有这一章 | — |
 | 电子版 | [10.5](https://zh.d2l.ai/chapter_attention-mechanisms/multihead-attention.html)、[10.6](https://zh.d2l.ai/chapter_attention-mechanisms/self-attention-and-positional-encoding.html)、[10.7](https://zh.d2l.ai/chapter_attention-mechanisms/transformer.html) | 60 分钟 |
 
-**纸质书完全没有这一章**。第一版（2019 年）的注意力只讲到 Bahdanau，Transformer 是
-第二版才补上的。这一章以电子版为主。
+纸质书完全没有这一章。第一版（2019 年）的注意力只到 B23 的 Bahdanau。这一章按电子版取材。
 
-## 读的时候要能回答
+## 读的顺序
 
-1. 多头注意力为什么有用？为什么头数增加不增加参数量？
-2. `transpose_qkv` 的三步各做什么？为什么不能直接 reshape？
-3. 自注意力相比 RNN 的优势与代价？
-4. 位置编码为什么必要？为什么用正弦余弦？
-5. 编码器块与解码器块各有几个子层？
-6. 交叉注意力的查询、键、值分别来自哪里？
-7. LayerNorm 与 BatchNorm 的区别？
+讲义按下面的顺序读。每一节读完就做对应的自检题，答案在讲义 8 节。
 
-## 顺序
+| 顺序 | 小节 | 读完要能做什么 | 自检题 |
+|---|---|---|---|
+| 1 | 0 符号约定 | 说出 `num_hiddens`、`num_heads`、每头维数的关系 | — |
+| 2 | 1 多头注意力 | 算参数量 | 8.1 |
+| 3 | 2 形状变换 | 手算每个头装了什么 | 8.2 |
+| 4 | 3 自注意力 | 手算一个位置的输出 | — |
+| 5 | 4 位置编码 | 算某个格子的值 | 8.3 |
+| 6 | 5 Transformer 结构 | 画出编码器块的数据流 | 8.5 |
+| 7 | 6 层规范化与 AddNorm | 手算归一化，说出 dropout 位置 | — |
+| 8 | 7 SDPA 接口设计 | 构造 `attn_mask` | 8.4 |
 
-先读讲义 1–2 节（多头与形状变换），`transpose_qkv` 是这一章唯一容易写错的地方。
+## 自检怎么做
 
-再读 3–4 节（自注意力与位置编码）。位置编码的公式要能自己算出一两个值。
+每题分三步：
 
-最后读 5–6 节（Transformer 与层规范化）。结构不难，难在记清每个子层的位置。
+1. 收起讲义，在纸上写答案。
+2. 打开讲义 8 节对答案。
+3. 做错或写不出来，回读第 8 节表格里指向的小节，隔一天重做。
 
-## 三处要留意
+**看着答案能读懂不算会。** 收起讲义能写出来才算会。
 
-**`F.scaled_dot_product_attention` 的掩码语义**：bool 时 `True` 表示**允许**，
-与 B23 的 `masked_softmax` 里"填 `-1e6` 遮住"正好相反。
+## 三处最容易错
 
-**位置编码用 `register_buffer`**，不是 `nn.Parameter`。它由公式算出，不该训练。
+**`attn_mask` 的语义**：`F.scaled_dot_product_attention` 的 bool 掩码里 `True` 表示允许。B23 的 `masked_softmax` 填 `-1e6` 表示遮住。两套语义相反。
 
-**LayerNorm 在最后一维归一化**，与 BatchNorm 在批量维归一化不同。
+**`transpose_qkv` 的顺序**：先 reshape 拆出头维，再 transpose 把头挪到批量维。直接 reshape 会按位置切分，形状对、内容错。
+
+**位置编码的存放**：用 `register_buffer`，不用 `nn.Parameter`。参数量为 0。
+
+## 读完之后的口试
+
+自检五题都能关书写出来，再做 `exercises/b24/oral.md`。口试题考的是同一批知识换个问法。
+
+口试必会四题全对才算通过。错题进错题本，按间隔复习规则抽考。
