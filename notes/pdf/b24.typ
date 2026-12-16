@@ -392,10 +392,9 @@ $P$ 由公式算出，训练中不更新，因此用 `register_buffer("P", P)` �
 
 #heading(level: 2)[4.4 为什么用三角函数]
 
-任意位置的编码都能直接算出，不依赖序列长度，第 10000 个位置也一样。相对位移也容易表示：$sin(i + delta)$ 可以写成 $sin i$ 与 $cos i$ 的线性组合，相隔 $delta$ 个位置这种关系在编码里表现为线性变换。这是选择固定三角函数的一个理由；位置编码也可以做成可训练参数，两种做法在后续模型里都有人使用。
+位置编码按公式逐元素计算，不依赖序列长度；只要预计算的 `max_len` 足够大，任意位置都能直接算出。相对位移也容易表示：$sin(i + delta)$ 可以写成 $sin i$ 与 $cos i$ 的线性组合，相隔 $delta$ 个位置这种关系在编码里表现为线性变换。这是选择固定三角函数的一个理由；位置编码也可以做成可训练参数，两种做法在后续模型里都有人使用。
 
 // ============ 第 5 章 ============
-#pagebreak()
 #heading(level: 1)[5 Transformer 结构]
 
 #heading(level: 2)[5.1 整体结构]
@@ -497,12 +496,10 @@ B23 自己写了点积注意力。torch 2.0 起有现成实现：
 
 #raw(block: true, lang: "python", "F.scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0)")
 
-#pagebreak()
-#heading(level: 2)[7.1 一次调用处理的数据量]
-
-一次算出所有查询对所有键的注意力，不是一步一个词。参数形状如下。
-
-#block(breakable: false, above: 0.4em, below: 0.4em)[
+#block(breakable: false, above: 0.9em, below: 0.4em)[
+  #heading(level: 2)[7.1 一次调用处理的数据量]
+  一次算出所有查询对所有键的注意力，不是一步一个词。参数形状如下。
+  #v(1pt)
   #table(columns: (auto, auto, 1fr), stroke: (x, y) => (top: 0.5pt + rgb("#777")),
     align: (left, left, left),
     [参数], [形状], [说明],
@@ -563,6 +560,7 @@ float 掩码是另一种语义，值直接加到分数上，用 `-inf` 遮住。
 
 
 // ============ 自测题 ============
+#pagebreak()
 #heading(level: 1)[自测题]
 
 + `num_hiddens = 12`、`num_heads = 3`。写出每头维数、多头时 $W_q$ 的参数总数、改成单头 12 维时 $W_q$ 的参数数。
