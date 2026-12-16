@@ -341,10 +341,10 @@ print("控制字符:", bad or "无")
 
 `notes/pdf/` 下放排版后的 PDF。源文件是 `.typ`（typst），改内容改源文件，不要改 PDF。
 重新生成：`cd notes/pdf && typst compile b22.typ b22.pdf`。
-B24 同法：`typst compile b24.typ b24.pdf`。
+B24 的图在 `notes/figs/`，用 `typst compile --root .. b24.typ b24.pdf` 编译。
 
 **为什么另做一份**。markdown 只能线性排，形状、数据流、对比这三类内容表达费劲。
-PDF 版把这几类直接画出来，B22 的 markdown 526 行对应 PDF 11 页，多出来的是 6 张图。
+PDF 版把这几类直接画出来，B22 的 markdown 721 行对应 PDF 10 页，多出来的是 6 张图。
 
 **黑白打印是硬约束**。配色按印刷优先，区分靠边框、字重、填充深浅，不靠颜色。
 改配色后必须转灰度验证：`pdftoppm -png -gray -r 100 b22.pdf /tmp/x`，逐页看。

@@ -2,14 +2,14 @@
 
 markdown 版在 `notes/`。这里是排版后的 PDF，同一个内容的另一种呈现。
 
-目前有 B22 与 B24 两份。B24 的图用 typst 原生框线画，不依赖位图。
+目前有 B22 与 B24 两份。
 
 ## 为什么另做一份
 
 markdown 只能线性排。形状、数据流、对比这三类内容，文字和表格表达起来费劲。
 PDF 可以用图、并排、分栏把这些直接画出来。
 
-以 B22 为例，markdown 版 526 行，PDF 版 11 页。后者多出来的是图：
+以 B22 为例，markdown 版 721 行，PDF 版 10 页。后者多出来的是图：
 
 | 图 | 讲什么 | markdown 里对应 |
 |---|---|---|
@@ -19,6 +19,21 @@ PDF 可以用图、并排、分栏把这些直接画出来。
 | 形状流 | `(T,n)` → `(T,n,e)` → `h_n (1,n,h)` | 三行表格 |
 | 贪婪的失败 | 0.048 与 0.054 并排 | 表格 |
 | 三种搜索 | 贪婪 / 束搜索 / 穷举并排，中间那栏加框 | 三个小标题 |
+
+## B24：自注意力与 Transformer
+
+`notes/b24-transformer.md` 842 行，PDF 26 页，断言 23 项（`tools/check_b24.py`）。PDF 复用 `notes/figs/` 下的 6 张图，全部由 `tools/figs/b24_*.py` 生成：
+
+| 图 | 讲什么 | markdown 里对应 |
+|---|---|---|
+| `b24-transpose-qkv.png` | 拆头三步与直接 `reshape` 的编号对照 | 3.1–3.2 的表格 |
+| `b24-mha-flow.png` | 投影、拆头、掩码、一次 SDPA、合并、`w_o` 的完整数据流 | 5.1 的形状表 |
+| `b24-causal-mask.png` | 4×4 因果掩码、`dec_valid_lens` 与一维写法的对照 | 6.3 的掩码说明 |
+| `b24-positional.png` | `d=8` 的几列曲线与 `d=16` 的编码热图 | 7.2 的编码表 |
+| `b24-addnorm.png` | `X` 走残差、`Y` 过 dropout、再进 LayerNorm；下方对照误写 | 8.4 的公式与说明 |
+| `b24-transformer.png` | 编码器块、解码器块、交叉注意力、`Y` 与 `labels` 错位 | 9.1–9.3 的结构与公式 |
+
+B24 的图以灰度印刷为前提设计：因果掩码用浅底“允许”与深底“禁”区分，位置编码曲线除颜色外还有线型与标记，其余流程靠标签、边框与明暗区分。正文与表格只用深蓝、灰阶和浅底，转灰度后信息不丢。
 
 ## 配色与黑白打印
 
@@ -55,10 +70,12 @@ pdftoppm -png -gray -r 100 b22.pdf /tmp/x
 ```bash
 cd notes/pdf
 typst compile b22.typ b22.pdf
-typst compile b24.typ b24.pdf
+typst compile --root .. b24.typ b24.pdf
 ```
 
-改内容改 `b22.typ`，不要改 PDF。字体用系统里的 Noto Serif CJK SC 与 DejaVu Sans Mono。
+B24 的图在 `notes/figs/`，`b24.typ` 用 `../figs/...` 引用；`--root ..` 把 Typst 根目录设成 `notes/`，图才在允许读取的范围内。B22 没有位图，不需要这个参数。
+
+改内容改 `.typ`，不要改 PDF。图要改就改 `tools/figs/b24_*.py`，重跑脚本生成 PNG，再重编 PDF。字体用系统里的 Noto Serif CJK SC 与 DejaVu Sans Mono。
 
 ## 版面参数
 
@@ -67,9 +84,9 @@ typst compile b24.typ b24.pdf
 | 纸张 | A4 |
 | 正文宽 | 146 mm（边距左右各 32 mm）|
 | 正文 | 10 pt 宋体，行距 0.85 em |
-| 标题 | 17 pt / 12.5 pt，粗体 |
+| 标题 | B22：17 pt / 12.5 pt / 10.5 pt；B24 用 Typst 默认字号，约 14 pt / 12 pt / 10 pt |
 | 代码 | 8.4 pt 等宽，左侧 2pt 竖条 |
-| 图 | 突破正文宽度到 162 mm |
+| 图 | 突破正文宽度到 182 mm（左右各 18 mm）|
 
 正文 146 mm 一行约 41 个汉字，落在舒适区的上沿。再宽就不好读了，再窄浪费纸。
 代码与图用 `outset` 撑到 182 mm，左右各留 14 mm，打印安全边距够。
