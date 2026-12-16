@@ -72,12 +72,13 @@
 
 // ---- 封面 ----
 #page(footer: none)[
+#set par(justify: false)
 #align(center)[
   #v(36mm)
   #text(size: 11pt, fill: rgb("#777"))[动手学深度学习 · 第二版 · 第 10 章]
   #v(8mm)
-  #text(size: 26pt, weight: "bold", fill: rgb("#16324F"))[多头注意力、自注意力]
-  #text(size: 26pt, weight: "bold", fill: rgb("#16324F"))[与 Transformer]
+  #text(size: 24pt, weight: "bold", fill: rgb("#16324F"))[多头注意力、自注意力]
+  #text(size: 24pt, weight: "bold", fill: rgb("#16324F"))[与 Transformer]
   #v(6mm)
   #text(size: 12pt, fill: rgb("#555"))[从一次注意力到一个能堆深的块]
   #v(20mm)
@@ -96,7 +97,7 @@
 #pagebreak()
 
 // ---- 目录 ----
-#outline()
+#outline(depth: 1)
 #v(8pt)
 #text(size: 8.5pt, fill: rgb("#777"))[
   框标「要点」的是该记住的，标「坑」的是常错的。每节末尾的「自检」先自己写。
@@ -271,7 +272,7 @@ torch 的注意力函数按三维张量写：`(batch, n, d)`，第 0 维是批�
 
 $h$ 个头要并行算，最直接的写法是写一个 $h$ 次的循环。实际实现不用循环：把头的维度挪进批量维里，一次算完：
 
-$ ("batch", n, p) arrow ("batch" times h, n, p slash h) $
+$ ("batch", n, p) -> ("batch" times h, n, p slash h) $
 
 这一章的第 1 道代码题就做这件事。
 
@@ -320,24 +321,11 @@ $ X[0, 0] = [1,2,3,4,5,6], quad X[0, 1] = [7,8,9,10,11,12] $
 
 $ X[0, 0] = [a_0, a_1, a_2, a_3, b_0, b_1, b_2, b_3] $
 
-#grid(columns: (1fr, auto, 1fr, auto, 1fr), column-gutter: 8pt, align: horizon,
-  block(stroke: 0.6pt + rgb("#999"), inset: 6pt, radius: 2pt)[
-    #text(size: 8pt, fill: rgb("#666"))[第 1 步 reshape 拆头]
-    #v(2pt)
-    $("batch", n, p) arrow ("batch", n, h, p slash h)$
-  ],
-  arrow[→],
-  block(stroke: 0.6pt + rgb("#999"), inset: 6pt, radius: 2pt)[
-    #text(size: 8pt, fill: rgb("#666"))[第 2 步 permute 挪头]
-    #v(2pt)
-    $("batch", h, n, p slash h)$
-  ],
-  arrow[→],
-  block(stroke: 0.6pt + rgb("#999"), inset: 6pt, radius: 2pt)[
-    #text(size: 8pt, fill: rgb("#666"))[第 3 步 reshape 拍平]
-    #v(2pt)
-    $("batch" times h, n, p slash h)$
-  ],
+#table(columns: (auto, 1fr), stroke: (x, y) => (top: 0.4pt + rgb("#999")),
+  align: (left, left), inset: (y: 4pt),
+  [第 1 步 reshape 拆头], [$("batch", n, p) -> ("batch", n, h, p slash h)$],
+  [第 2 步 permute 挪头], [$("batch", h, n, p slash h)$],
+  [第 3 步 reshape 拍平], [$("batch" times h, n, p slash h)$],
 )
 #caption[顺序：先 reshape，再 permute，再 reshape。]
 
@@ -565,6 +553,7 @@ $i$ 是位置，$j$ 是维度编号的一半。偶数维用 sin，奇数维用 c
 ]
 
 // ============ 第 5 章 ============
+#pagebreak()
 #heading(level: 1)[5 Transformer 结构]
 
 #heading(level: 2)[5.1 整体结构]
@@ -591,7 +580,7 @@ Transformer 用注意力堆替换 B22 的两个 RNN：编码器由 $N$ 个编码
 
 每个子层包在 `AddNorm` 里。残差连接要求输入输出同维，所以 Transformer 里所有子层的输入输出都是 $p$ 维。
 
-$ X arrow "LayerNorm"(X + "sublayer"(X)) $
+$ X -> "LayerNorm"(X + "sublayer"(X)) $
 
 #heading(level: 2)[5.3 基于位置的前馈网络]
 
@@ -674,7 +663,7 @@ $Y$ 是子层输出，$X$ 是残差输入。
 
 #flow(
   box-node[子层输出 $Y$], arrow[→], box-node[Dropout], arrow[→],
-  box-node[+], arrow[→], box-node[LayerNorm], arrow[→], box-node[输出],
+  box-node[+], arrow[→], box-node[#text(size: 8.2pt)[LayerNorm]], arrow[→], box-node[输出],
 )
 #caption[AddNorm：dropout 只作用于子层输出。残差 $X$ 直接接到 +，不过 Dropout。]
 
